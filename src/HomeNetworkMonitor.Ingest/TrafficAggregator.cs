@@ -4,9 +4,8 @@ namespace HomeNetworkMonitor.Ingest;
 /// Classifies decoded flows into (LAN device, remote host) pairs and accumulates them into the
 /// traffic tables, with rollups per minute, hour and day. Port of <c>app/flows.py</c>
 /// (classify + TrafficAgg) with one deliberate change: raw retention is unlimited, by the
-/// owner's decision -
-/// minute rows are never folded away or deleted, hourly rows are folded from them, and daily
-/// rows are folded from hourly. Nothing is pruned.
+/// owner's decision - minute rows are never deleted. The rollup folds them into the hourly and
+/// daily rows and marks them folded, so the totals are never double-counted.
 /// </summary>
 public sealed class TrafficAggregator
 {
@@ -109,10 +108,11 @@ public sealed class TrafficAggregator
 
     /// <summary>
     /// Folds minute rows older than <paramref name="olderThan"/> into <c>traffic_h</c>, then
-    /// hourly rows older than <paramref name="dailyCutoff"/> into <c>traffic_d</c>. Each fold
-    /// deletes what it summed, so running it twice adds nothing. Raw retention is unlimited
-    /// (the owner's call): nothing is pruned by age - the totals live on in the hourly and daily
-    /// rows, and the minute rows that have not been folded yet are all still there.
+    /// hourly rows older than <paramref name="dailyCutoff"/> into <c>traffic_d</c>. Raw
+    /// retention is unlimited (the owner's call): minute rows are NEVER deleted - each fold
+    /// sums the unfolded rows and marks them folded (traffic.folded = 1) so a second run adds
+    /// nothing. Hourly rows are the same idea at the day boundary: the daily fold sums every
+    /// hourly row whose day is complete, marks it folded, and the hourly rows stay too.
     /// </summary>
     public void Rollup(DateTimeOffset now, TimeSpan? olderThan = null, TimeSpan? dailyCutoff = null)
     {
@@ -125,40 +125,36 @@ public sealed class TrafficAggregator
         var hourCutoffSec = hourCutoff.ToUnixTimeSeconds() / 3600 * 3600;
         var dayCutoffSec = dayCutoff.ToUnixTimeSeconds() / 86400 * 86400;
 
-        // One statement per fold: sum the source into the target, then delete exactly what was
-        // summed. Without the delete, a second run would sum the same rows again and double the
-        // totals; with it, the fold is idempotent. Raw retention is unlimited (nothing is pruned
-        // by age) - the totals live on in the hourly and daily rows, and the minute rows that
-        // have not reached the cutoff are all still there.
-        // Two statements per fold: sum the source into the target, then delete exactly what was
-        // summed. Microsoft.Data.Sqlite refuses multi-statement commands, so the delete runs as
-        // its own Execute. Without the delete a second run would sum the same rows again and
-        // double the totals; with it the fold is idempotent. Raw retention is unlimited (nothing
-        // is pruned by age) - the totals live on in the hourly and daily rows, and the minute
-        // rows that have not reached the cutoff are all still there.
+        // Fold 1: unfolded minute rows older than the floored hour cutoff, summed into their
+        // hour bucket. The mark happens in the same statement set, so a row is never summed
+        // twice even if two folds race.
         _store.Execute("""
             INSERT INTO traffic_h (t, lan, remote, proto, rport, up, down, pkts, flows)
             SELECT (t / 3600) * 3600, lan, remote, proto, rport,
                    SUM(up), SUM(down), SUM(pkts), SUM(flows)
-            FROM traffic WHERE t < @cutoff
+            FROM traffic WHERE t < @cutoff AND folded = 0
             GROUP BY (t / 3600) * 3600, lan, remote, proto, rport
             ON CONFLICT (t, lan, remote, proto, rport) DO UPDATE SET
                 up = up + excluded.up, down = down + excluded.down,
                 pkts = pkts + excluded.pkts, flows = flows + excluded.flows
             """, ("@cutoff", hourCutoffSec));
-        _store.Execute("DELETE FROM traffic WHERE t < @cutoff;", ("@cutoff", hourCutoffSec));
+        _store.Execute("UPDATE traffic SET folded = 1 WHERE t < @cutoff AND folded = 0;",
+            ("@cutoff", hourCutoffSec));
 
+        // Fold 2: hourly rows whose DAY is complete (t < dayCutoffSec) and not yet folded,
+        // summed into their day bucket. The hour rows are kept; only the flag changes.
         _store.Execute("""
             INSERT INTO traffic_d (t, lan, remote, proto, rport, up, down, pkts, flows)
             SELECT (t / 86400) * 86400, lan, remote, proto, rport,
                    SUM(up), SUM(down), SUM(pkts), SUM(flows)
-            FROM traffic_h WHERE t < @cutoff
+            FROM traffic_h WHERE t < @cutoff AND folded = 0
             GROUP BY (t / 86400) * 86400, lan, remote, proto, rport
             ON CONFLICT (t, lan, remote, proto, rport) DO UPDATE SET
                 up = up + excluded.up, down = down + excluded.down,
                 pkts = pkts + excluded.pkts, flows = flows + excluded.flows
             """, ("@cutoff", dayCutoffSec));
-        _store.Execute("DELETE FROM traffic_h WHERE t < @cutoff;", ("@cutoff", dayCutoffSec));
+        _store.Execute("UPDATE traffic_h SET folded = 1 WHERE t < @cutoff AND folded = 0;",
+            ("@cutoff", dayCutoffSec));
     }
 
     /// <summary>

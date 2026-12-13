@@ -105,13 +105,13 @@ public class TrafficAggregatorTests : IDisposable
     }
 
     [Fact]
-    public void Rollup_folds_old_minutes_into_hours_and_consumes_them()
+    public void Rollup_folds_old_minutes_into_hours_and_keeps_the_minute_rows()
     {
         var aggregator = new TrafficAggregator(_store, _geo);
         var now = DateTimeOffset.UtcNow;
         // Both minutes are past the hour cutoff (48h) but not the day cutoff (7d), so they fold
-        // into traffic_h and the hourly row survives. The daily fold is tested separately -
-        // with "now" as the clock it would consume the hourly row on this very run.
+        // into traffic_h. The minute rows stay - raw retention is unlimited (the owner's call) -
+        // and are marked folded so a later rollup does not sum them again.
         var old = now.AddHours(-72);
 
         aggregator.Add(Record("192.168.50.23", "93.184.216.34", octets: 100), old);
@@ -121,13 +121,16 @@ public class TrafficAggregatorTests : IDisposable
 
         aggregator.Rollup(now);
 
-        var minuteRows = _store.Query("SELECT COUNT(*) FROM traffic WHERE t < @c;",
-            r => { r.Read(); return r.GetInt64(0); }, ("@c", now.AddHours(-48).ToUnixTimeSeconds()));
-        Assert.Equal(0, minuteRows); // folded into traffic_h and consumed
+        var kept = _store.Query(
+            "SELECT COUNT(*), SUM(folded) FROM traffic WHERE t < @c;",
+            r => { r.Read(); return (r.GetInt64(0), r.GetInt64(1)); },
+            ("@c", now.AddHours(-48).ToUnixTimeSeconds()));
+        Assert.Equal(2, kept.Item1); // the minute rows are kept, not deleted
+        Assert.Equal(2, kept.Item2); // ...and both are marked folded
 
-        var remainingMinutes = _store.Query("SELECT COUNT(*) FROM traffic;",
+        var unfolded = _store.Query("SELECT COUNT(*) FROM traffic WHERE folded = 0;",
             r => { r.Read(); return r.GetInt64(0); });
-        Assert.Equal(1, remainingMinutes); // the recent minute is untouched
+        Assert.Equal(1, unfolded); // only the recent minute is still unfolded
 
         var hourRow = _store.Query(
             "SELECT up, pkts, flows FROM traffic_h WHERE lan='192.168.50.23' AND remote='93.184.216.34';",
@@ -140,12 +143,13 @@ public class TrafficAggregatorTests : IDisposable
     }
 
     [Fact]
-    public void Rollup_folds_old_hours_into_days_and_consumes_them()
+    public void Rollup_folds_old_hours_into_days_and_keeps_the_hour_rows()
     {
         var aggregator = new TrafficAggregator(_store, _geo);
         var now = DateTimeOffset.UtcNow;
         // The minute rows are older than the 7-day daily cutoff, so one Rollup folds them all
-        // the way through: traffic -> traffic_h -> traffic_d, consuming each source row.
+        // the way through: traffic -> traffic_h -> traffic_d. Every source row is kept - the
+        // hourly rows are marked folded, the minute rows marked folded - nothing is deleted.
         var ancient = now.AddDays(-10);
         aggregator.Add(Record("192.168.50.23", "93.184.216.34", octets: 100), ancient);
         aggregator.Add(Record("192.168.50.23", "93.184.216.34", octets: 200), ancient.AddMinutes(1));
@@ -153,9 +157,15 @@ public class TrafficAggregatorTests : IDisposable
 
         aggregator.Rollup(now);
 
-        var hourRows = _store.Query("SELECT COUNT(*) FROM traffic_h;",
-            r => { r.Read(); return r.GetInt64(0); });
-        Assert.Equal(0, hourRows); // folded into traffic_d and consumed
+        var hourRows = _store.Query("SELECT COUNT(*), SUM(folded) FROM traffic_h;",
+            r => { r.Read(); return (r.GetInt64(0), r.GetInt64(1)); });
+        Assert.Equal(1, hourRows.Item1); // the hourly row is kept
+        Assert.Equal(1, hourRows.Item2); // ...and marked folded
+
+        var minuteRows = _store.Query("SELECT COUNT(*), SUM(folded) FROM traffic;",
+            r => { r.Read(); return (r.GetInt64(0), r.GetInt64(1)); });
+        Assert.Equal(2, minuteRows.Item1); // both minute rows kept
+        Assert.Equal(2, minuteRows.Item2); // both marked folded
 
         var dayRow = _store.Query(
             "SELECT up, pkts, flows FROM traffic_d WHERE lan='192.168.50.23' AND remote='93.184.216.34';",
@@ -170,7 +180,7 @@ public class TrafficAggregatorTests : IDisposable
         var now = DateTimeOffset.UtcNow;
         aggregator.Add(Record("192.168.50.23", "93.184.216.34", octets: 100), now.AddHours(-72));
         aggregator.Flush();
-        // Each fold consumes what it summed, so the second run sees nothing left to sum.
+        // Each fold sums only unfolded rows and marks them, so the second run sums nothing.
         aggregator.Rollup(now);
         aggregator.Rollup(now);
         var up = _store.Query("SELECT up FROM traffic_h;", r => { r.Read(); return r.GetInt64(0); });

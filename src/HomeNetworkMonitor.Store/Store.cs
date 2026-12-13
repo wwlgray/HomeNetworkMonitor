@@ -15,7 +15,7 @@ namespace HomeNetworkMonitor.Database;
 public sealed class Store : IDisposable
 {
     /// <summary>The shape this build expects. Bump it, and add a step to <see cref="Migrate"/>.</summary>
-    public const int SchemaVersion = 2;
+    public const int SchemaVersion = 3;
 
     private readonly SqliteConnection _connection;
     private readonly object _gate = new();
@@ -121,6 +121,7 @@ public sealed class Store : IDisposable
         {
             0 => SchemaV1,
             1 => SchemaV2,
+            2 => SchemaV3,
             _ => throw new InvalidOperationException($"No migration from schema version {fromVersion}."),
         };
         command.ExecuteNonQuery();
@@ -157,6 +158,17 @@ public sealed class Store : IDisposable
         );
 
         CREATE INDEX IF NOT EXISTS ix_snapshots_taken ON snapshots (taken_at DESC);
+        """;
+
+    /// <summary>
+    /// Version 3: the traffic tables gain a <c>folded</c> flag. The rollup folds minute rows
+    /// into the hourly rows and hourly rows into the daily rows, and marks what it summed
+    /// folded instead of deleting it - raw rows are kept (the owner's call), and the flag
+    /// keeps the fold idempotent: a row already in a rollup row is never summed twice.
+    /// </summary>
+    private const string SchemaV3 = """
+        ALTER TABLE traffic   ADD COLUMN folded INTEGER NOT NULL DEFAULT 0;
+        ALTER TABLE traffic_h ADD COLUMN folded INTEGER NOT NULL DEFAULT 0;
         """;
 
     /// <summary>
