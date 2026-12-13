@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <RootNamespace>HomeNetworkMonitor.Ingest</RootNamespace>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- The MaxMind DB file format reader. MIT licensed; only the .mmdb data files themselves
+         carry the db-ip attribution (CC BY 4.0), which the UI and README must keep. -->
+    <PackageReference Include="MaxMind.Db" Version="5.3.0" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\HomeNetworkMonitor.Store\HomeNetworkMonitor.Store.csproj" />
+  </ItemGroup>
+
+</Project>
