@@ -15,7 +15,7 @@ namespace HomeNetworkMonitor.Database;
 public sealed class Store : IDisposable
 {
     /// <summary>The shape this build expects. Bump it, and add a step to <see cref="Migrate"/>.</summary>
-    public const int SchemaVersion = 3;
+    public const int SchemaVersion = 4;
 
     private readonly SqliteConnection _connection;
     private readonly object _gate = new();
@@ -122,6 +122,7 @@ public sealed class Store : IDisposable
             0 => SchemaV1,
             1 => SchemaV2,
             2 => SchemaV3,
+            3 => SchemaV4,
             _ => throw new InvalidOperationException($"No migration from schema version {fromVersion}."),
         };
         command.ExecuteNonQuery();
@@ -158,6 +159,37 @@ public sealed class Store : IDisposable
         );
 
         CREATE INDEX IF NOT EXISTS ix_snapshots_taken ON snapshots (taken_at DESC);
+        """;
+
+    /// <summary>
+    /// Version 4: the device inventory. Keyed by MAC, because a MAC follows a device across DHCP
+    /// leases while an IP does not. <c>name</c> is a name the owner typed - always trusted. The
+    /// router-reported names are not stored here: they are re-learned from every poll and filtered
+    /// by the shared-name guard before they are shown.
+    /// </summary>
+    private const string SchemaV4 = """
+        CREATE TABLE IF NOT EXISTS devices (
+            mac          TEXT PRIMARY KEY,
+            name         TEXT,
+            vendor       TEXT,
+            first_seen   TEXT NOT NULL,
+            last_seen    TEXT NOT NULL,
+            online       INTEGER NOT NULL DEFAULT 0,
+            tags         TEXT,
+            note         TEXT
+        );
+
+        CREATE INDEX IF NOT EXISTS ix_devices_last_seen ON devices (last_seen DESC);
+
+        CREATE TABLE IF NOT EXISTS device_ips (
+            mac        TEXT NOT NULL,
+            ip         TEXT NOT NULL,
+            first_seen TEXT NOT NULL,
+            last_seen  TEXT NOT NULL,
+            PRIMARY KEY (mac, ip)
+        );
+
+        CREATE INDEX IF NOT EXISTS ix_device_ips_ip ON device_ips (ip);
         """;
 
     /// <summary>
@@ -375,6 +407,110 @@ public sealed class Store : IDisposable
         return SnapshotCount;
     }
 
+    // ---------------------------------------------------------------- devices
+
+    /// <summary>
+    /// Records that a device with this MAC was seen at <paramref name="seenAt"/> with this IP.
+    /// The first sighting creates the row (first_seen, last_seen); every sighting moves
+    /// last_seen and the IP's own first/last seen. The owner's name is never touched here.
+    /// </summary>
+    public void TouchDevice(string mac, string ip, DateTimeOffset seenAt)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(mac);
+        ArgumentException.ThrowIfNullOrWhiteSpace(ip);
+        var now = seenAt.ToString("O");
+        Execute("""
+            INSERT INTO devices (mac, first_seen, last_seen, online) VALUES (@mac, @now, @now, 1)
+            ON CONFLICT(mac) DO UPDATE SET
+                last_seen = excluded.last_seen,
+                online = 1
+            """,
+            ("@mac", mac), ("@now", now));
+        Execute("""
+            INSERT INTO device_ips (mac, ip, first_seen, last_seen) VALUES (@mac, @ip, @now, @now)
+            ON CONFLICT(mac, ip) DO UPDATE SET last_seen = excluded.last_seen
+            """,
+            ("@mac", mac), ("@ip", ip), ("@now", now));
+    }
+
+    /// <summary>
+    /// Marks devices that were NOT in <paramref name="seenMacs"/> as offline. Called after a full
+    /// client-list poll: anything the router did not report is no longer connected.
+    /// </summary>
+    public int MarkOthersOffline(IEnumerable<string> seenMacs)
+    {
+        var macs = seenMacs as IReadOnlyCollection<string> ?? seenMacs.ToList();
+        if (macs.Count == 0)
+            return Execute("UPDATE devices SET online = 0 WHERE online = 1;");
+        var placeholders = string.Join(",", macs.Select((_, i) => $"@m{i}"));
+        var parameters = macs.Select((mac, i) => (Name: $"@m{i}", Value: (object?)mac)).ToArray();
+        return Execute(
+            $"UPDATE devices SET online = 0 WHERE online = 1 AND mac NOT IN ({placeholders});",
+            parameters);
+    }
+
+    /// <summary>Sets a device's owner-typed name. An empty or null name clears it.</summary>
+    public bool SetDeviceName(string mac, string? name)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(mac);
+        var clean = string.IsNullOrWhiteSpace(name) ? null : name.Trim();
+        if (clean is { Length: > 60 } tooLong) clean = clean[..60];
+        return Execute("UPDATE devices SET name = @name WHERE mac = @mac;",
+            ("@name", clean), ("@mac", mac)) > 0;
+    }
+
+    /// <summary>
+    /// Every device row, newest first. The inventory page and the import both read through this.
+    /// </summary>
+    public IReadOnlyList<DeviceRow> Devices() =>
+        Query("""
+            SELECT mac, name, vendor, first_seen, last_seen, online, tags, note
+            FROM devices ORDER BY last_seen DESC;
+            """, r =>
+            {
+                var rows = new List<DeviceRow>();
+                while (r.Read())
+                {
+                    rows.Add(new DeviceRow(
+                        r.GetString(0),
+                        r.IsDBNull(1) ? null : r.GetString(1),
+                        r.IsDBNull(2) ? null : r.GetString(2),
+                        DateTimeOffset.Parse(r.GetString(3), null, System.Globalization.DateTimeStyles.RoundtripKind),
+                        DateTimeOffset.Parse(r.GetString(4), null, System.Globalization.DateTimeStyles.RoundtripKind),
+                        r.GetInt64(0) > 0,
+                        r.IsDBNull(6) ? null : r.GetString(6),
+                        r.IsDBNull(7) ? null : r.GetString(7)));
+                }
+                return rows;
+            });
+
+    /// <summary>The IPs ever seen for one device, oldest first. Empty for a null or blank MAC.</summary>
+    public IReadOnlyList<(string Ip, DateTimeOffset FirstSeen, DateTimeOffset LastSeen)> DeviceIps(string? mac)
+    {
+        if (string.IsNullOrWhiteSpace(mac)) return [];
+        return Query("""
+            SELECT ip, first_seen, last_seen FROM device_ips WHERE mac = @mac ORDER BY first_seen;
+            """, r =>
+            {
+                var ips = new List<(string, DateTimeOffset, DateTimeOffset)>();
+                while (r.Read())
+                {
+                    ips.Add((r.GetString(0),
+                        DateTimeOffset.Parse(r.GetString(1), null, System.Globalization.DateTimeStyles.RoundtripKind),
+                        DateTimeOffset.Parse(r.GetString(2), null, System.Globalization.DateTimeStyles.RoundtripKind)));
+                }
+                return ips;
+            }, ("@mac", mac));
+    }
+
+    /// <summary>The device with this IP as its most recent one, or null. For flow attribution.</summary>
+    public string? DeviceForIp(string? ip)
+    {
+        if (string.IsNullOrWhiteSpace(ip)) return null;
+        return Query("SELECT mac FROM device_ips WHERE ip = @ip ORDER BY last_seen DESC LIMIT 1;",
+            r => r.Read() ? r.GetString(0) : null, ("@ip", ip));
+    }
+
     public void Dispose()
     {
         lock (_gate)
@@ -385,3 +521,14 @@ public sealed class Store : IDisposable
         }
     }
 }
+
+/// <summary>One row of the device inventory.</summary>
+public sealed record DeviceRow(
+    string Mac,
+    string? Name,
+    string? Vendor,
+    DateTimeOffset FirstSeen,
+    DateTimeOffset LastSeen,
+    bool Online,
+    string? Tags,
+    string? Note);

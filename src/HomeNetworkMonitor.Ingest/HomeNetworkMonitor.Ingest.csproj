@@ -17,4 +17,12 @@
     <ProjectReference Include="..\HomeNetworkMonitor.Store\HomeNetworkMonitor.Store.csproj" />
   </ItemGroup>
 
+  <ItemGroup>
+    <!-- The IEEE OUI list, bundled so vendor lookup works offline. Copied to the output as
+         oui.txt; the source file itself lives in the repo's assets/ folder. -->
+    <None Include="..\..\assets\oui.txt" Link="oui.txt">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
+  </ItemGroup>
+
 </Project>
