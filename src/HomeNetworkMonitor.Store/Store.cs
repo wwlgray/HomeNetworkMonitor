@@ -15,7 +15,7 @@ namespace HomeNetworkMonitor.Database;
 public sealed class Store : IDisposable
 {
     /// <summary>The shape this build expects. Bump it, and add a step to <see cref="Migrate"/>.</summary>
-    public const int SchemaVersion = 1;
+    public const int SchemaVersion = 2;
 
     private readonly SqliteConnection _connection;
     private readonly object _gate = new();
@@ -120,6 +120,7 @@ public sealed class Store : IDisposable
         command.CommandText = fromVersion switch
         {
             0 => SchemaV1,
+            1 => SchemaV2,
             _ => throw new InvalidOperationException($"No migration from schema version {fromVersion}."),
         };
         command.ExecuteNonQuery();
@@ -156,6 +157,102 @@ public sealed class Store : IDisposable
         );
 
         CREATE INDEX IF NOT EXISTS ix_snapshots_taken ON snapshots (taken_at DESC);
+        """;
+
+    /// <summary>
+    /// Version 2: the ingest tables - decoded flows, router events, traffic rollups and the
+    /// remote-host geolocation cache. Same shape as the Python collector's tables so the
+    /// production database can be imported into these (step 3 of phase 2).
+    ///
+    /// Raw retention is unlimited (the owner's call): minute rows are kept, hourly rows are folded
+    /// from them, daily rows from hourly. Nothing here is pruned.
+    /// </summary>
+    private const string SchemaV2 = """
+        CREATE TABLE IF NOT EXISTS flows (
+            id        INTEGER PRIMARY KEY AUTOINCREMENT,
+            t         INTEGER NOT NULL,
+            lan       TEXT NOT NULL,
+            remote    TEXT NOT NULL,
+            proto     INTEGER NOT NULL,
+            rport     INTEGER NOT NULL DEFAULT 0,
+            up        INTEGER NOT NULL DEFAULT 0,
+            down      INTEGER NOT NULL DEFAULT 0,
+            pkts      INTEGER NOT NULL DEFAULT 0,
+            flows     INTEGER NOT NULL DEFAULT 1
+        );
+
+        CREATE INDEX IF NOT EXISTS ix_flows_t ON flows (t);
+        CREATE INDEX IF NOT EXISTS ix_flows_lan ON flows (lan, t);
+
+        CREATE TABLE IF NOT EXISTS traffic (
+            t        INTEGER NOT NULL,
+            lan      TEXT NOT NULL,
+            remote   TEXT NOT NULL,
+            proto    INTEGER NOT NULL,
+            rport    INTEGER NOT NULL DEFAULT 0,
+            up       INTEGER NOT NULL DEFAULT 0,
+            down     INTEGER NOT NULL DEFAULT 0,
+            pkts     INTEGER NOT NULL DEFAULT 0,
+            flows    INTEGER NOT NULL DEFAULT 0,
+            PRIMARY KEY (t, lan, remote, proto, rport)
+        ) WITHOUT ROWID;
+
+        CREATE TABLE IF NOT EXISTS traffic_h (
+            t        INTEGER NOT NULL,
+            lan      TEXT NOT NULL,
+            remote   TEXT NOT NULL,
+            proto    INTEGER NOT NULL,
+            rport    INTEGER NOT NULL DEFAULT 0,
+            up       INTEGER NOT NULL DEFAULT 0,
+            down     INTEGER NOT NULL DEFAULT 0,
+            pkts     INTEGER NOT NULL DEFAULT 0,
+            flows    INTEGER NOT NULL DEFAULT 0,
+            PRIMARY KEY (t, lan, remote, proto, rport)
+        ) WITHOUT ROWID;
+
+        CREATE TABLE IF NOT EXISTS traffic_d (
+            t        INTEGER NOT NULL,
+            lan      TEXT NOT NULL,
+            remote   TEXT NOT NULL,
+            proto    INTEGER NOT NULL,
+            rport    INTEGER NOT NULL DEFAULT 0,
+            up       INTEGER NOT NULL DEFAULT 0,
+            down     INTEGER NOT NULL DEFAULT 0,
+            pkts     INTEGER NOT NULL DEFAULT 0,
+            flows    INTEGER NOT NULL DEFAULT 0,
+            PRIMARY KEY (t, lan, remote, proto, rport)
+        ) WITHOUT ROWID;
+
+        CREATE TABLE IF NOT EXISTS events (
+            id        INTEGER PRIMARY KEY AUTOINCREMENT,
+            t         INTEGER NOT NULL,
+            kind      TEXT NOT NULL,
+            severity  INTEGER,
+            action    TEXT,
+            direction TEXT,
+            conn      TEXT,
+            src       TEXT,
+            dst       TEXT,
+            proto     TEXT,
+            spt       INTEGER,
+            dpt       INTEGER,
+            len       INTEGER,
+            ttl       INTEGER,
+            message   TEXT
+        );
+
+        CREATE INDEX IF NOT EXISTS ix_events_t ON events (t);
+
+        CREATE TABLE IF NOT EXISTS remotes (
+            ip       TEXT PRIMARY KEY,
+            cc       TEXT,
+            country  TEXT,
+            city     TEXT,
+            lat      REAL,
+            lon      REAL,
+            asn      INTEGER,
+            org      TEXT
+        );
         """;
 
     // ---------------------------------------------------------------- settings

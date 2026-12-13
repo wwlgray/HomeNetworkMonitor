@@ -62,7 +62,9 @@ public class StoreTests : IDisposable
         var tables = store.Query(
             "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name;",
             r => { var names = new List<string>(); while (r.Read()) names.Add(r.GetString(0)); return names; });
-        Assert.Equal(["admin", "settings", "snapshots"], tables);
+        // v2 adds the ingest tables: flows, traffic rollups, events and the remote cache.
+        Assert.Equal(["admin", "events", "flows", "remotes", "settings", "snapshots",
+                      "traffic", "traffic_d", "traffic_h"], tables);
     }
 
     [Fact]
