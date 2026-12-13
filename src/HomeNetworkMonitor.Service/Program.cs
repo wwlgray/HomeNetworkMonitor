@@ -14,8 +14,14 @@ using Microsoft.Extensions.Hosting.WindowsServices;
 // ------------------------------------------------------------------ command line
 switch (args.FirstOrDefault())
 {
+    // The command the installer actually runs: sets the admin password in the database the
+    // service uses. Resolved before the web host exists, so it never opens a port.
+    // Both commands get the arguments *after* their own name - passing the whole array made the
+    // no-argument guard trip on the subcommand itself, so the command could never run.
+    case "set-admin":
+        return CommandLine.Dispatch("set-admin", args[1..]);
     case "hash-password":
-        return HashPassword(args[1..]);
+        return CommandLine.Dispatch("hash-password", args[1..]);
 }
 
 // The content root is the directory the executable lives in, not the working directory. A Windows
@@ -183,45 +189,8 @@ return 0;
 
 // ------------------------------------------------------------------ helpers
 
-/// <summary>`hash-password`: reads a password and prints the stored form. Never prints the password.</summary>
-static int HashPassword(string[] args)
-{
-    string password;
-    if (args.Length > 0)
-    {
-        // Reading from an argument puts the password in the shell history and the process list.
-        Console.Error.WriteLine("Pass the password on stdin, not as an argument: " +
-                                "it would be visible in the shell history and to other processes.");
-        return 2;
-    }
-    Console.Error.Write("Admin password: ");
-    password = Console.IsInputRedirected ? Console.ReadLine() ?? "" : ReadHidden();
-    if (password.Length < PasswordHash.MinimumLength)
-    {
-        Console.Error.WriteLine($"Use at least {PasswordHash.MinimumLength} characters.");
-        return 1;
-    }
-    Console.Error.WriteLine($"Store this in the admin table (minimum {PasswordHash.MinimumIterations} PBKDF2 iterations):");
-    Console.WriteLine(PasswordHash.Hash(password));
-    return 0;
-}
-
 static string LocalOnly(string? url) =>
     url is { Length: > 0 } && url[0] == '/' && !url.StartsWith("//") && !url.StartsWith("/\\") ? url : "/";
-
-static string ReadHidden()
-{
-    var text = new System.Text.StringBuilder();
-    while (true)
-    {
-        var key = Console.ReadKey(intercept: true);
-        if (key.Key == ConsoleKey.Enter) break;
-        if (key.Key == ConsoleKey.Backspace) { if (text.Length > 0) text.Length--; }
-        else if (!char.IsControl(key.KeyChar)) text.Append(key.KeyChar);
-    }
-    Console.Error.WriteLine();
-    return text.ToString();
-}
 
 static IResult LoginPage(HttpContext context, IAntiforgery antiforgery, Store store, string returnUrl, string? error)
 {
@@ -230,8 +199,8 @@ static IResult LoginPage(HttpContext context, IAntiforgery antiforgery, Store st
     var title = WebUtility.HtmlEncode(SettingsStore.View(store).FirstOrDefault(s => s.Key == SettingsStore.TitleKey)?.Value
                                       is { Length: > 0 } t ? t : "Home Network Monitor");
     var notice = store.AdminIsSet ? "" :
-        "<p class=\"note\">No admin is set up yet. Run <code>HomeNetworkMonitor.Service hash-password</code> " +
-        "and put the result in the admin table (see the README).</p>";
+        "<p class=\"note\">No admin is set up yet. Run <code>HomeNetworkMonitor.Service.exe set-admin</code> " +
+        "from an elevated prompt (see the README).</p>";
     var problem = error is null ? "" : $"<p class=\"err\" role=\"alert\">{WebUtility.HtmlEncode(error)}</p>";
     var html = $$"""
         <!DOCTYPE html>

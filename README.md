@@ -287,7 +287,7 @@ Python app; both run side by side.
 ### Build and test
 
 ```bash
-dotnet test HomeNetworkMonitor.slnx        # 56 tests, all green
+dotnet test HomeNetworkMonitor.slnx        # 67 tests, all green
 ```
 
 ### Run it
@@ -308,39 +308,56 @@ Kestrel would fall back to port 5000. Launching the exe by full path from anywhe
 
 On first run there is no admin, so the login page says so. Set one up:
 
-```bash
-dotnet run --project src/HomeNetworkMonitor.Service -- hash-password
+```powershell
+C:\Services\HomeNetworkMonitor\HomeNetworkMonitor.Service.exe set-admin
 ```
 
-It asks for the password with the echo off and prints a `pbkdf2-sha256$…` hash. **Never pass the
-password as a command-line argument** - it would land in your shell history and in the process list.
-Put the hash in the `admin` table (one row, `id=1`) of the database.
+It asks for the password twice with the echo off, writes it to the `admin` row of the database the
+service uses, and prints `Admin password set.` - nothing else, and never the password. **Never pass
+the password as a command-line argument**: it would land in your shell history and in the process
+list. Running `set-admin` again replaces the password; there is only ever one admin row.
+
+`hash-password` is still there if you want the hash on its own
+(`…Service.exe hash-password`, password on stdin), but you do not need it - `set-admin` does the
+whole job.
 
 The database is `data/homenetworkmonitor.db` next to the executable. Point `HNM_DATA_DIR`, or the
-`HomeNetworkMonitor:DataDirectory` setting, somewhere else to move it.
+`HomeNetworkMonitor:DataDirectory` setting, somewhere else to move it - `set-admin` resolves it the
+same way the service does, so the two cannot disagree.
 
 ### Run as a Windows service
 
-Publish to where you want it to live, then create the service. `sc create` needs an elevated
+Publish to where you want it to live, then create the service. Everything below needs an elevated
 PowerShell:
 
 ```powershell
 dotnet publish src/HomeNetworkMonitor.Service -c Release -o C:\Services\HomeNetworkMonitor
 
-sc.exe create HomeNetworkMonitor `
-  binPath= "C:\Services\HomeNetworkMonitor\HomeNetworkMonitor.Service.exe" `
-  start= delayed-auto `
-  DisplayName= "Home Network Monitor" `
-  Description= "Home Network Monitor service - login, settings and health on http port 8090"
-
+sc.exe create HomeNetworkMonitor binPath= "C:\Services\HomeNetworkMonitor\HomeNetworkMonitor.Service.exe" start= delayed-auto DisplayName= "Home Network Monitor"
+sc.exe description HomeNetworkMonitor "Home Network Monitor service - login, settings and health on http port 8090"
+& "C:\Services\HomeNetworkMonitor\HomeNetworkMonitor.Service.exe" set-admin
 sc.exe start HomeNetworkMonitor
 sc.exe qc HomeNetworkMonitor      # START_TYPE should read 2  DELAYED_AUTO_START
-curl http://localhost:8090/health
+curl.exe http://localhost:8090/health
 ```
 
+Note the space after every `=` in the `sc.exe create` arguments - `binPath=`, `start=`,
+`DisplayName=`. Without it `sc.exe` reads the next word as the value and the service is created
+pointing at nothing. The description is a separate `sc.exe description` call: `sc.exe create` has no
+`Description=` argument, and passing one makes the create fail.
+
 `start= delayed-auto` is what makes it DELAYED: the service comes up after the boot-critical
-services, so it isn't racing the network or the rest of the machine. To remove it:
-`sc stop HomeNetworkMonitor; sc delete HomeNetworkMonitor`.
+services, so it isn't racing the network or the rest of the machine.
+
+To remove it, in the same elevated prompt:
+
+```powershell
+sc.exe stop HomeNetworkMonitor
+sc.exe delete HomeNetworkMonitor
+```
+
+`delete` only removes the service registration. The published folder and its `data` directory stay
+where they are - delete `C:\Services\HomeNetworkMonitor` by hand if you want the database gone too.
 
 ### What it does and doesn't do yet
 
