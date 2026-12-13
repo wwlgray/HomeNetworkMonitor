@@ -8,7 +8,7 @@ namespace HomeNetworkMonitor.Service;
 /// The `set-admin` command: put the admin's password into the database the service actually uses.
 ///
 /// It used to be two steps - print a hash with `hash-password`, then hand-edit the admin table -
-/// which asked for a SQLite client Walter may not have installed. This does the write itself.
+/// which asked for a SQLite client the operator may not have installed. This does the write itself.
 ///
 /// The password is asked for twice, with the echo off, and is never printed. Only the outcome is:
 /// "Admin password set.", or what went wrong on stderr.
