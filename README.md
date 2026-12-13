@@ -146,7 +146,7 @@ Run it the same way (step 1), then choose **UniFi** on the settings page, or in 
 2. ```
    ROUTER=unifi
    UNIFI_URL=https://192.168.1.1
-   UNIFI_USER=trafficmon
+   UNIFI_USER=monitor
    UNIFI_PASS=<its password>
    ```
 3. `docker compose up -d`. The sidebar's **UniFi API** dot turns green and devices get their names.

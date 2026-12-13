@@ -121,7 +121,7 @@ For UniFi OS gateways and consoles running the Network application: UDM, UDM Pro
 | Setting | Value |
 |---|---|
 | Restrict to local access only | ✔ (the monitor can't pass MFA, and a cloud account needs it) |
-| Username / Password | for example `trafficmon` and a long password |
+| Username / Password | for example `monitor` and a long password |
 | Network role | View Only |
 | Other applications | None |
 
