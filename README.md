@@ -270,6 +270,69 @@ echo '<161>Denied CONN=wan SRC=218.92.0.5 DST=203.0.113.10 LEN=44 TTL=50 PROTO=T
 | `DASHBOARD_PORT` / `SYSLOG_HOST_PORT` | `8088` / `5514` | Host ports (flows and syslog share 5514) |
 | `SITE_URL` / `SITE_AGENT_KEY` | blank | Website relay (see step 7); blank URL = off |
 
+## The .NET service (phase 1, `src/`)
+
+Alongside the Python collector sits a .NET 10 solution that will grow into the monitor's service
+side. It is separate on purpose: different language, different process, and it listens on
+**http port 8090 only** - never the collector's 8088, and never UDP 5514. Nothing here replaces the
+Python app; both run side by side.
+
+| Project | What it is |
+|---|---|
+| `HomeNetworkMonitor.Core` | The snapshot contract and its HMAC-SHA256 signature, plus the PBKDF2 password hash |
+| `HomeNetworkMonitor.Store` | The SQLite database: settings, the admin user, snapshots |
+| `HomeNetworkMonitor.Service` | The web service: login, settings page, health. Runs as a console app or a Windows service |
+| `HomeNetworkMonitor.Tests` | xUnit tests for all of the above |
+
+### Build and test
+
+```bash
+dotnet test HomeNetworkMonitor.slnx        # 55 tests, all green
+```
+
+### Run it
+
+```bash
+dotnet run --project src/HomeNetworkMonitor.Service
+```
+
+Open `http://localhost:8090`. You'll be sent to `/login`. The settings page is at `/settings`
+(login required) and health at `/health` (no login - a probe has no session).
+
+On first run there is no admin, so the login page says so. Set one up:
+
+```bash
+dotnet run --project src/HomeNetworkMonitor.Service -- hash-password
+```
+
+It asks for the password with the echo off and prints a `pbkdf2-sha256$…` hash. **Never pass the
+password as a command-line argument** - it would land in your shell history and in the process list.
+Put the hash in the `admin` table (one row, `id=1`) of the database. The database lives in
+`%ProgramData%\HomeNetworkMonitor` when running as a service, or in `data/` next to the executable
+otherwise; point `HNM_DATA_DIR` (or the `DataDirectory` setting) somewhere else to move it.
+
+### Run as a Windows service
+
+Publish, then create the service. `sc create` needs an elevated prompt:
+
+```powershell
+dotnet publish src/HomeNetworkMonitor.Service -c Release -o .publish-hnm
+sc create HomeNetworkMonitor binPath= "<full path>\.publish-hnm\HomeNetworkMonitor.Service.exe" start= delayed-auto DisplayName= "Home Network Monitor"
+sc start HomeNetworkMonitor
+sc qc HomeNetworkMonitor        # START_TYPE should read 2  DELAYED_AUTO_START
+```
+
+`start= delayed-auto` is what makes it DELAYED: the service comes up after the boot-critical
+services, so it isn't racing the network or the rest of the machine. To remove it:
+`sc stop HomeNetworkMonitor; sc delete HomeNetworkMonitor`.
+
+### What it does and doesn't do yet
+
+Phase 1 is the shell: login, the settings page (router type, address, user, password, TLS check,
+page title), and health. Secrets are write-only - the settings page and API show that one is set,
+never its value. Snapshots and the signed-snapshot plumbing are in `Core` and tested, but nothing
+writes them yet; that's the next phase.
+
 ## API
 
 - `GET /api/traffic?window=live|15m|1h|24h|7d[&lan=<ip>]`: traffic totals, devices, companies, countries, services, map points, top hosts, and `inbound` (sources, ports, countries)

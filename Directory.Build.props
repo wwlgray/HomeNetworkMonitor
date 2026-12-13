@@ -1,0 +1,21 @@
+<Project>
+
+  <!--
+    Shared by everything under src/ and tests/.
+
+    server-dotnet/ has its own copy with the same contents: that tree is the older site and it
+    builds on its own. MSBuild stops at the first Directory.Build.props it finds going up from a
+    project, so server-dotnet projects keep using theirs and nothing here reaches into it.
+  -->
+
+  <PropertyGroup>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <LangVersion>latest</LangVersion>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <Authors>HomeNetworkMonitor contributors</Authors>
+    <PackageLicenseExpression>AGPL-3.0-or-later</PackageLicenseExpression>
+    <RepositoryUrl>https://github.com/wwlgray/HomeNetworkMonitor</RepositoryUrl>
+  </PropertyGroup>
+
+</Project>

@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <!--
+      The namespace is HomeNetworkMonitor.Database, not HomeNetworkMonitor.Store, even though the
+      project and the class are both called Store. A namespace called Store sitting beside a class
+      called Store makes every bare use of Store inside HomeNetworkMonitor.* resolve to the namespace
+      instead of the class - a wall of CS0118 for no reason.
+    -->
+    <RootNamespace>HomeNetworkMonitor.Database</RootNamespace>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.16" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\HomeNetworkMonitor.Core\HomeNetworkMonitor.Core.csproj" />
+  </ItemGroup>
+
+</Project>

@@ -10,3 +10,6 @@ obj/
 TestResults/
 .venv/
 .devdata*/
+
+# Output of `dotnet publish` for the Windows service. Built, not source.
+.publish-hnm/
