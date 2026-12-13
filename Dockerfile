@@ -2,12 +2,12 @@ FROM python:3.12-slim
 
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 DATA_DIR=/data
 RUN pip install --no-cache-dir aiohttp==3.* maxminddb==2.* \
- && useradd -r -u 10001 -m threatmap \
- && mkdir -p /data && chown threatmap /data
+ && useradd -r -u 10001 -m monitor \
+ && mkdir -p /data && chown monitor /data
 
 WORKDIR /app
 COPY app/ /app/
-USER threatmap
+USER monitor
 
 EXPOSE 8088/tcp 5514/udp
 HEALTHCHECK --interval=30s --timeout=5s --start-period=120s \

@@ -7,7 +7,7 @@
     <NoWarn>$(NoWarn);CS1591</NoWarn>
     <GenerateEmbeddedFilesManifest>true</GenerateEmbeddedFilesManifest>
     <PackageId>TrafficMonitor.Relay</PackageId>
-    <Description>Shows the TrafficMonitorPeplink home dashboard on an ASP.NET Core site. The collector at home connects out to the site, so nothing on the home network is opened up.</Description>
+    <Description>Shows the HomeNetworkMonitor home dashboard on an ASP.NET Core site. The collector at home connects out to the site, so nothing on the home network is opened up.</Description>
     <PackageReadmeFile>README.md</PackageReadmeFile>
   </PropertyGroup>
 
