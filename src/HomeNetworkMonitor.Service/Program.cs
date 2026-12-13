@@ -1,8 +1,10 @@
 using System.Net;
+using System.Net.Sockets;
 using System.Security.Claims;
 using System.Text.Json;
 using System.Threading.RateLimiting;
 using HomeNetworkMonitor.Core;
+using HomeNetworkMonitor.Ingest;
 using HomeNetworkMonitor.Service;
 using HomeNetworkMonitor.Database;
 using Microsoft.AspNetCore.Authentication;
@@ -49,6 +51,81 @@ Directory.CreateDirectory(dataDirectory);
 
 var store = new Store(Path.Combine(dataDirectory, "homenetworkmonitor.db"));
 builder.Services.AddSingleton(store);
+
+// ------------------------------------------------------------------ ingest
+// GeoIP databases live next to the database, in a geoip/ folder. Never committed; downloaded
+// monthly at runtime (db-ip lite, CC BY 4.0 - attribution stays in the README).
+var geo = new GeoIp(Path.Combine(dataDirectory, "geoip"));
+var live = new LiveState();
+var ingest = new IngestHost(store, geo, live);
+builder.Services.AddSingleton(geo);
+builder.Services.AddSingleton(live);
+builder.Services.AddSingleton(ingest);
+
+// The listeners are owned here, not by IngestHost: the settings page can turn them on and off
+// at runtime, and a port may be busy at startup (the container owns 5514 until the cutover).
+// Both are off by default; the runbook says when to enable them.
+var flowSlot = new ListenerSlot();
+var syslogSlot = new ListenerSlot();
+builder.Services.AddSingleton(flowSlot);
+builder.Services.AddSingleton(syslogSlot);
+
+// Builds a flow listener from the current settings. The callback feeds the live ticker.
+Func<UdpFlowListener> BuildFlowListener = () =>
+{
+    var port = int.TryParse(store.GetSetting(SettingsStore.FlowPortKey), out var p) ? p : 2055;
+    return new UdpFlowListener(ingest.Traffic, port, onFlow: (record, when) =>
+    {
+        // Observe only: the listener already added this record to the aggregator.
+        ingest.Live.NoteFlow(when, record.Src ?? "?");
+        var classified = TrafficAggregator.Classify(record);
+        if (classified is not null)
+        {
+            var (lan, remote, rport, up, down, packets) = classified.Value;
+            ingest.Live.AddFlow(new FlowClassification(lan, remote, rport, record.Proto, up, down), when);
+            ingest.Live.AddRate(when, up + down);
+        }
+        return Task.CompletedTask;
+    });
+};
+
+// Same for syslog.
+Func<SyslogListener> BuildSyslogListener = () =>
+{
+    var port = int.TryParse(store.GetSetting(SettingsStore.SyslogPortKey), out var p) ? p : 5514;
+    return new SyslogListener(port, onLine: (entry, sender) =>
+    {
+        ingest.Live.NoteSyslog(DateTimeOffset.UtcNow, sender);
+        ingest.Events.Add(entry);
+    });
+};
+
+// Start (or stop) the listeners from the current settings. A port already in use is reported,
+// not fatal: the rest of the service keeps running and the settings page can fix the port.
+void ApplyIngestSettings(ListenerSlot slot, bool enabled, Func<IDisposable> build, string what)
+{
+    try
+    {
+        if (enabled && !slot.IsRunning) slot.Attach(build());
+        else if (!enabled && slot.IsRunning) slot.Detach();
+    }
+    catch (SocketException ex)
+    {
+        // The port is taken (usually by the container until the cutover). Say so, keep going.
+        Console.Error.WriteLine($"Ingest listener ({what}) could not bind: {ex.SocketErrorCode}");
+    }
+}
+
+ApplyIngestSettings(flowSlot, store.GetSetting(SettingsStore.FlowListenKey) == "1", BuildFlowListener, "flow");
+ApplyIngestSettings(syslogSlot, store.GetSetting(SettingsStore.SyslogListenKey) == "1", BuildSyslogListener, "syslog");
+
+// GeoIP: make sure the files exist before the first flow arrives. A machine with no internet
+// still runs; it just has no geolocation until a download succeeds.
+_ = Task.Run(() =>
+{
+    try { ingest.EnsureGeo(); }
+    catch (Exception ex) { Console.Error.WriteLine($"GeoIP setup failed: {ex.Message}"); }
+});
 
 builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationScheme)
     .AddCookie(options =>
@@ -290,6 +367,30 @@ static string SettingsPage(Store store, string title, string fieldName, string r
         </main></body></html>
         """;
     return html;
+}
+
+/// <summary>
+/// Holds one UDP listener so it can be swapped at runtime when the settings change. A port
+/// already in use (the container owns 5514 until the cutover) is reported by the caller, not
+/// fatal here: the service keeps running and the settings page can fix the port.
+/// </summary>
+public sealed class ListenerSlot
+{
+    private IDisposable? _listener;
+
+    public bool IsRunning => _listener is not null;
+
+    public void Attach(IDisposable listener)
+    {
+        Detach();
+        _listener = listener;
+    }
+
+    public void Detach()
+    {
+        _listener?.Dispose();
+        _listener = null;
+    }
 }
 
 /// <summary>For the test host.</summary>

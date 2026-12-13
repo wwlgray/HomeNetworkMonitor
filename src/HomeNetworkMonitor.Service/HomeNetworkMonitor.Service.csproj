@@ -15,6 +15,7 @@
   <ItemGroup>
     <ProjectReference Include="..\HomeNetworkMonitor.Core\HomeNetworkMonitor.Core.csproj" />
     <ProjectReference Include="..\HomeNetworkMonitor.Store\HomeNetworkMonitor.Store.csproj" />
+    <ProjectReference Include="..\HomeNetworkMonitor.Ingest\HomeNetworkMonitor.Ingest.csproj" />
     <InternalsVisibleTo Include="HomeNetworkMonitor.Tests" />
   </ItemGroup>
 

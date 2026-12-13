@@ -141,7 +141,9 @@ public class SettingsStoreTests
             {
                 SettingKind.Choice => definition.Choices!.First(),
                 SettingKind.Bool => "1",
-                _ => definition.Key.EndsWith("_address", StringComparison.Ordinal) ? "https://192.168.50.1" : "192.168.50.1",
+                _ => definition.Key.EndsWith("_address", StringComparison.Ordinal) ? "https://192.168.50.1"
+                   : definition.Key.EndsWith("_port", StringComparison.Ordinal) ? "2055"
+                   : "192.168.50.1",
             };
             Assert.True(SettingsStore.Apply(store, definition, raw));
         }

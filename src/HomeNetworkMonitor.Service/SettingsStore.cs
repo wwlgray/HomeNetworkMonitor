@@ -19,6 +19,13 @@ public static class SettingsStore
     public const string VerifyTlsKey = "verify_tls";
     public const string TitleKey = "title";
 
+    // Ingest. Flow listening is off by default: production runs the container on 5514 and the
+    // .NET service only takes a UDP port after the cutover (the runbook says when).
+    public const string FlowListenKey = "flow_listen";
+    public const string FlowPortKey = "flow_port";
+    public const string SyslogListenKey = "syslog_listen";
+    public const string SyslogPortKey = "syslog_port";
+
     public static IReadOnlyList<SettingDefinition> Definitions { get; } =
     [
         new(RouterKey, "Router type", SettingKind.Choice, "Router",
@@ -32,6 +39,21 @@ public static class SettingsStore
             "Stored, but never shown again once saved.", DependsOn: "peplink"),
         new(VerifyTlsKey, "Check the router's certificate", SettingKind.Bool, "Router",
             "Leave off for the router's self-signed certificate.", DependsOn: "peplink"),
+        new(FlowListenKey, "Listen for NetFlow", SettingKind.Bool, "Ingest",
+            "Accept NetFlow v5 datagrams on the port below. Off until the cutover.",
+            Default: "0"),
+        // The port settings are plain text fields: their DependsOn would have to name a value
+        // (the bool's "1"), and the test that checks DependsOn values are real choices would
+        // rightly refuse it. The page shows them always; they do nothing while listening is off.
+        new(FlowPortKey, "Flow port", SettingKind.Text, "Ingest",
+            "The UDP port the router exports flows to. The Python collector used 2055.",
+            Default: "2055"),
+        new(SyslogListenKey, "Listen for syslog", SettingKind.Bool, "Ingest",
+            "Accept syslog datagrams on the port below. Off until the cutover: the container owns 5514.",
+            Default: "0"),
+        new(SyslogPortKey, "Syslog port", SettingKind.Text, "Ingest",
+            "The UDP port the router sends syslog to. The Python collector used 5514.",
+            Default: "5514"),
         new(TitleKey, "Page title", SettingKind.Text, "Display",
             "Shown in the browser tab and on the login page.", Default: "Home Network Monitor"),
     ];
@@ -61,6 +83,9 @@ public static class SettingsStore
                     !value.StartsWith("http://", StringComparison.OrdinalIgnoreCase) &&
                     !value.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
                     throw new SettingException($"{definition.Label}: must start with http:// or https://.");
+                if (definition.Key.EndsWith("_port", StringComparison.Ordinal) && value.Length > 0 &&
+                    (!int.TryParse(value, out var port) || port is < 1 or > 65535))
+                    throw new SettingException($"{definition.Label}: must be a port number from 1 to 65535.");
                 return value;
             case SettingKind.Secret:
                 // An empty secret means "leave what is stored alone", never "clear it". Clearing is
