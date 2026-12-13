@@ -64,9 +64,9 @@ public class SettingsStoreTests
     public void An_ordinary_setting_reads_back_with_its_value()
     {
         using var store = Store.InMemory();
-        SettingsStore.Apply(store, Definition(SettingsStore.TitleKey), "Wakulla Network");
+        SettingsStore.Apply(store, Definition(SettingsStore.TitleKey), "Home Network");
         var title = SettingsStore.View(store).Single(s => s.Key == SettingsStore.TitleKey);
-        Assert.Equal("Wakulla Network", title.Value);
+        Assert.Equal("Home Network", title.Value);
         Assert.True(title.Set);
         Assert.False(title.FromDefault);
     }

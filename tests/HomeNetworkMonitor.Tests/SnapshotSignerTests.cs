@@ -16,7 +16,7 @@ public class SnapshotSignerTests
         },
         Devices =
         [
-            new SnapshotDevice { Ip = "192.168.50.31", Name = "Walter's laptop", UpBytes = 512, DownBytes = 40_960, Flows = 12, Remotes = 4 },
+            new SnapshotDevice { Ip = "192.168.50.31", Name = "Laptop", UpBytes = 512, DownBytes = 40_960, Flows = 12, Remotes = 4 },
             new SnapshotDevice { Ip = "192.168.50.99", Name = null, UpBytes = 8, DownBytes = 64, Flows = 1, Remotes = 2 },
         ],
         Router_ = new SnapshotRouter { Ok = true, Error = null, DownKbps = 812.5, UpKbps = 41.25 },
@@ -105,9 +105,20 @@ public class SnapshotSignerTests
         var second = snapshot.ToJson();
         Assert.Equal(first, second);
         Assert.StartsWith("""{"taken_at":""", Encoding.UTF8.GetString(first));
-        // The apostrophe in a device name is written as , not left raw - System.Text.Json's default.
-        Assert.Contains("\"name\":\"Walter\\u0027s laptop\"", Encoding.UTF8.GetString(first));
         Assert.Contains("""{"taken_at":"2026-12-13T09:41:07+00:00","window_seconds":300,""", Encoding.UTF8.GetString(first));
+    }
+
+    [Fact]
+    public void Characters_json_escapes_come_back_out_the_way_they_went_in()
+    {
+        // System.Text.Json escapes an apostrophe as \u0027 instead of leaving it raw. The signature
+        // covers the escaped bytes, so this is the behaviour the signing depends on.
+        var snapshot = Sample() with { Devices = [new SnapshotDevice { Ip = "192.168.50.31", Name = "O'Brien", UpBytes = 1, DownBytes = 2, Flows = 3, Remotes = 4 }] };
+        var json = Encoding.UTF8.GetString(snapshot.ToJson());
+        Assert.Contains("\"name\":\"O\\u0027Brien\"", json);
+
+        var back = System.Text.Json.JsonSerializer.Deserialize<Snapshot>(snapshot.ToJson(), Snapshot.Json)!;
+        Assert.Equal("O'Brien", back.Devices[0].Name);
     }
 
     [Fact]

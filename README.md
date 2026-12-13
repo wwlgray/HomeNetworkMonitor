@@ -287,7 +287,7 @@ Python app; both run side by side.
 ### Build and test
 
 ```bash
-dotnet test HomeNetworkMonitor.slnx        # 55 tests, all green
+dotnet test HomeNetworkMonitor.slnx        # 56 tests, all green
 ```
 
 ### Run it
@@ -299,6 +299,13 @@ dotnet run --project src/HomeNetworkMonitor.Service
 Open `http://localhost:8090`. You'll be sent to `/login`. The settings page is at `/settings`
 (login required) and health at `/health` (no login - a probe has no session).
 
+The service reads its configuration from the directory the executable lives in, not from the working
+directory. That matters: a Windows service is started with its working directory set to
+`C:\Windows\System32`, so reading `appsettings.json` from the current directory would miss it and
+Kestrel would fall back to port 5000. Launching the exe by full path from anywhere works.
+
+### Set the admin password
+
 On first run there is no admin, so the login page says so. Set one up:
 
 ```bash
@@ -307,19 +314,28 @@ dotnet run --project src/HomeNetworkMonitor.Service -- hash-password
 
 It asks for the password with the echo off and prints a `pbkdf2-sha256$…` hash. **Never pass the
 password as a command-line argument** - it would land in your shell history and in the process list.
-Put the hash in the `admin` table (one row, `id=1`) of the database. The database lives in
-`%ProgramData%\HomeNetworkMonitor` when running as a service, or in `data/` next to the executable
-otherwise; point `HNM_DATA_DIR` (or the `DataDirectory` setting) somewhere else to move it.
+Put the hash in the `admin` table (one row, `id=1`) of the database.
+
+The database is `data/homenetworkmonitor.db` next to the executable. Point `HNM_DATA_DIR`, or the
+`HomeNetworkMonitor:DataDirectory` setting, somewhere else to move it.
 
 ### Run as a Windows service
 
-Publish, then create the service. `sc create` needs an elevated prompt:
+Publish to where you want it to live, then create the service. `sc create` needs an elevated
+PowerShell:
 
 ```powershell
-dotnet publish src/HomeNetworkMonitor.Service -c Release -o .publish-hnm
-sc create HomeNetworkMonitor binPath= "<full path>\.publish-hnm\HomeNetworkMonitor.Service.exe" start= delayed-auto DisplayName= "Home Network Monitor"
-sc start HomeNetworkMonitor
-sc qc HomeNetworkMonitor        # START_TYPE should read 2  DELAYED_AUTO_START
+dotnet publish src/HomeNetworkMonitor.Service -c Release -o C:\Services\HomeNetworkMonitor
+
+sc.exe create HomeNetworkMonitor `
+  binPath= "C:\Services\HomeNetworkMonitor\HomeNetworkMonitor.Service.exe" `
+  start= delayed-auto `
+  DisplayName= "Home Network Monitor" `
+  Description= "Home Network Monitor service - login, settings and health on http port 8090"
+
+sc.exe start HomeNetworkMonitor
+sc.exe qc HomeNetworkMonitor      # START_TYPE should read 2  DELAYED_AUTO_START
+curl http://localhost:8090/health
 ```
 
 `start= delayed-auto` is what makes it DELAYED: the service comes up after the boot-critical

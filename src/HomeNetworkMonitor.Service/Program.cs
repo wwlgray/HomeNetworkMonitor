@@ -18,16 +18,27 @@ switch (args.FirstOrDefault())
         return HashPassword(args[1..]);
 }
 
-var builder = WebApplication.CreateBuilder(args);
+// The content root is the directory the executable lives in, not the working directory. A Windows
+// service is started by the SCM with its working directory set to C:\Windows\System32, so reading
+// appsettings.json from the current directory would silently miss it and Kestrel would fall back
+// to port 5000. Pin the root to the base directory and it works whether the service starts it,
+// `dotnet run` starts it, or someone launches the exe by full path from anywhere.
+var builder = WebApplication.CreateBuilder(new WebApplicationOptions
+{
+    Args = args,
+    ContentRootPath = AppContext.BaseDirectory,
+});
 
 // Runs as a Windows service when the SCM starts it, and as an ordinary console app otherwise.
 builder.Host.UseWindowsService(options => options.ServiceName = "HomeNetworkMonitor");
 
-var dataDirectory = builder.Configuration["DataDirectory"]
-                    ?? Environment.GetEnvironmentVariable("HNM_DATA_DIR")
-                    ?? (WindowsServiceHelpers.IsWindowsService()
-                            ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "HomeNetworkMonitor")
-                            : Path.Combine(AppContext.BaseDirectory, "data"));
+// The database follows the same rule: next to the executable by default, so a service and a
+// console run share one database. HNM_DATA_DIR or the DataDirectory setting moves it.
+var dataDirectory = builder.Configuration["HomeNetworkMonitor:DataDirectory"] is { Length: > 0 } configured
+                        ? configured
+                        : Environment.GetEnvironmentVariable("HNM_DATA_DIR") is { Length: > 0 } fromEnvironment
+                            ? fromEnvironment
+                            : Path.Combine(AppContext.BaseDirectory, "data");
 Directory.CreateDirectory(dataDirectory);
 
 var store = new Store(Path.Combine(dataDirectory, "homenetworkmonitor.db"));
