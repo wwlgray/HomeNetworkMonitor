@@ -193,36 +193,55 @@ public sealed class DemoData : IDisposable
 
         // Traffic: 30 days of minute rows, then fold them into hourly and daily rows through
         // the aggregator's own rollup, exactly as production would. 30 days of minutes at this
-        // density is ~430k rows; the import took seconds per million, so this is fine.
+        // density is ~430k rows; the import took seconds per million, so this is fine. The whole
+        // seed runs in one transaction: 430k individual inserts would otherwise take minutes.
         var weights = Destinations.Select(d => (double)d.Weight).ToArray();
         var totalWeight = weights.Sum();
         var deviceWeights = new double[] { 9.0, 3.0, 2.0, 1.5, 0.8, 0.6, 0.3, 0.5, 0.05, 0.02 };
         var deviceTotal = deviceWeights.Sum();
-        for (var minute = 0; minute < 30 * 24 * 60; minute++)
+        _store.InTransaction(connection =>
         {
-            var t = nowSec - (30 * 24 * 60 - minute) * 60;
-            // Busy hours (evening) carry more traffic than the middle of the night.
-            var hourOfDay = (int)(t % 86400) / 3600;
-            var dayFactor = hourOfDay >= 18 || (hourOfDay >= 7 && hourOfDay <= 9) ? 1.8 : 0.5;
-            var conversations = _random.Next(2, 6);
-            for (var c = 0; c < conversations; c++)
+            using var command = connection.CreateCommand();
+            command.CommandText = """
+                INSERT INTO traffic (t, lan, remote, proto, rport, up, down, pkts, flows)
+                VALUES (@t, @lan, @remote, @proto, @rport, @up, @down, @pkts, 1)
+                ON CONFLICT (t, lan, remote, proto, rport) DO UPDATE SET
+                    up = up + excluded.up, down = down + excluded.down,
+                    pkts = pkts + excluded.pkts, flows = flows + excluded.flows
+                """;
+            var tParam = command.Parameters.Add("@t", Microsoft.Data.Sqlite.SqliteType.Integer);
+            var lanParam = command.Parameters.Add("@lan", Microsoft.Data.Sqlite.SqliteType.Text);
+            var remoteParam = command.Parameters.Add("@remote", Microsoft.Data.Sqlite.SqliteType.Text);
+            var protoParam = command.Parameters.Add("@proto", Microsoft.Data.Sqlite.SqliteType.Integer);
+            var portParam = command.Parameters.Add("@rport", Microsoft.Data.Sqlite.SqliteType.Integer);
+            var upParam = command.Parameters.Add("@up", Microsoft.Data.Sqlite.SqliteType.Integer);
+            var downParam = command.Parameters.Add("@down", Microsoft.Data.Sqlite.SqliteType.Integer);
+            var pktsParam = command.Parameters.Add("@pkts", Microsoft.Data.Sqlite.SqliteType.Integer);
+            for (var minute = 0; minute < 30 * 24 * 60; minute++)
             {
-                var lan = PickDevice(deviceWeights, deviceTotal);
-                var (destIp, port, proto, _, mult) = PickWeightedDest(weights, totalWeight);
-                var down = (long)(Exponential(400_000 * mult) * dayFactor) + 200;
-                var up = (long)(down * (0.02 + _random.NextDouble() * 0.13)) + 100;
-                _store.Execute("""
-                    INSERT INTO traffic (t, lan, remote, proto, rport, up, down, pkts, flows)
-                    VALUES (@t, @lan, @remote, @proto, @rport, @up, @down, @pkts, 1)
-                    ON CONFLICT (t, lan, remote, proto, rport) DO UPDATE SET
-                        up = up + excluded.up, down = down + excluded.down,
-                        pkts = pkts + excluded.pkts, flows = flows + excluded.flows
-                    """,
-                    ("@t", t / 60 * 60), ("@lan", DemoIp(lan)), ("@remote", destIp),
-                    ("@proto", proto), ("@rport", port), ("@up", up), ("@down", down),
-                    ("@pkts", up / 900 + down / 1200 + 1));
+                var t = nowSec - (30 * 24 * 60 - minute) * 60;
+                // Busy hours (evening) carry more traffic than the middle of the night.
+                var hourOfDay = (int)(t % 86400) / 3600;
+                var dayFactor = hourOfDay >= 18 || (hourOfDay >= 7 && hourOfDay <= 9) ? 1.8 : 0.5;
+                var conversations = _random.Next(2, 6);
+                for (var c = 0; c < conversations; c++)
+                {
+                    var lan = PickDevice(deviceWeights, deviceTotal);
+                    var (destIp, port, proto, _, mult) = PickWeightedDest(weights, totalWeight);
+                    var down = (long)(Exponential(400_000 * mult) * dayFactor) + 200;
+                    var up = (long)(down * (0.02 + _random.NextDouble() * 0.13)) + 100;
+                    tParam.Value = t / 60 * 60;
+                    lanParam.Value = DemoIp(lan);
+                    remoteParam.Value = destIp;
+                    protoParam.Value = proto;
+                    portParam.Value = port;
+                    upParam.Value = up;
+                    downParam.Value = down;
+                    pktsParam.Value = up / 900 + down / 1200 + 1;
+                    command.ExecuteNonQuery();
+                }
             }
-        }
+        });
 
         // Fold the minute rows into hourly and daily rows with the production rollup. The
         // cutoffs mirror IngestHost's hourly pass: everything older than 48h folds hourly,
