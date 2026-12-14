@@ -306,6 +306,7 @@ public static class DashboardApi
     {
         public long Now { get; init; }
         public string Window { get; init; } = "24h";
+        [JsonPropertyName("window_s")]
         public int WindowSeconds { get; init; }
         public int Bucket { get; init; }
         public string? Lan { get; init; }
@@ -353,10 +354,23 @@ public static class DashboardApi
             })
             .ToArray();
 
+        // The signature covers the exact bytes the client receives, so the body is serialised
+        // once and the header and the response share it.
         var body = JsonSerializer.SerializeToUtf8Bytes(devices, JsonOptions);
         var signature = Convert.ToBase64String(HMACSHA256.HashData(IpEndpointKey.Key, body));
         context.Response.Headers["X-Ip-Signature"] = signature;
-        return Results.Json(devices, JsonOptions);
+        return new JsonBytesResult(body);
+    }
+
+    /// <summary>Writes an already-serialised body, so the signature and the response cannot
+    /// diverge. Results.Json would serialise a second time.</summary>
+    private sealed class JsonBytesResult(byte[] body) : IResult
+    {
+        public Task ExecuteAsync(HttpContext context)
+        {
+            context.Response.ContentType = "application/json; charset=utf-8";
+            return context.Response.Body.WriteAsync(body, context.RequestAborted).AsTask();
+        }
     }
 
     /// <summary>Verifies a response captured from the eye-button endpoint against its signature.
