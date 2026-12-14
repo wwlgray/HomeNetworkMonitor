@@ -173,3 +173,19 @@ main{max-width:1240px;margin:0 auto;padding:18px 22px 60px;display:flex;flex-dir
 .ip-device .mac{font:11px var(--mono);color:var(--muted);margin-top:2px}
 .ip-device .ips{margin-top:6px;display:flex;flex-wrap:wrap;gap:6px}
 .ip-device .ips span{font:11px var(--mono);background:var(--panel2);border:1px solid var(--line);border-radius:6px;padding:2px 7px}
+/* ---------------------------------------------------------------- phones
+   One column, a header that wraps instead of pushing the page wider than the screen, and
+   buttons big enough for a thumb (44px, the usual touch-target minimum). */
+@media (max-width: 640px){
+  .top{flex-wrap:wrap;gap:10px;padding:10px 14px}
+  .tabs{order:3;width:100%;margin-left:0}
+  .tabs .tab{flex:1}
+  .top-right{gap:8px}
+  .tab,.ghost,.eye,button{min-height:44px}
+  .eye{min-width:44px}
+  #windows{flex-wrap:wrap}
+  #windows button{flex:1 1 30%}
+  .map-ctl button{min-width:44px}
+  .map-panel .panel-head{flex-wrap:wrap;gap:8px}
+  .map-panel .map-wrap{height:260px}
+}
