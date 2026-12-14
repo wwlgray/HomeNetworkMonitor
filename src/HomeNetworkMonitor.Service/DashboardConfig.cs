@@ -35,6 +35,24 @@ internal static class DashboardConfig
 
         """;
 
+    /// <summary>
+    /// Fills the dashboard shell's placeholders: the title (HTML-encoded), the static prefix, and
+    /// the default theme for browsers that have not picked one. A theme value that is not one of
+    /// the known ids is replaced by the safe default, so a stray setting cannot inject markup.
+    /// </summary>
+    public static string PatchShell(string html, string? title, string? theme, string? autoDark, string? autoLight)
+    {
+        static string Pick(string? value, IEnumerable<string> allowed, string fallback) =>
+            value is not null && allowed.Contains(value) ? value : fallback;
+        var safeTitle = string.IsNullOrWhiteSpace(title) ? "Home Network Monitor" : System.Net.WebUtility.HtmlEncode(title);
+        return html
+            .Replace("{{TITLE}}", safeTitle)
+            .Replace("{{THEME}}", Pick(theme, ["auto", .. SettingsStore.DarkThemes, .. SettingsStore.LightThemes], "default"))
+            .Replace("{{THEME_DARK}}", Pick(autoDark, SettingsStore.DarkThemes, "default"))
+            .Replace("{{THEME_LIGHT}}", Pick(autoLight, SettingsStore.LightThemes, "daylight"))
+            .Replace("__STATIC__", "/_content/HomeNetworkMonitor.Dashboard");
+    }
+
     /// <summary>Writes <see cref="FileName"/> next to the static assets. Returns the path written.</summary>
     public static string Write(string wwwrootDirectory)
     {

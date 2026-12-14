@@ -1,0 +1,216 @@
+/* Home Network Monitor themes. Every colour the dashboard paints is one of these variables -
+   the page, the charts, the globe and the flat map all read them, so a theme is one block.
+
+   The roles:
+     --bg --panel --panel2           page, cards, insets
+     --line --line2                  borders
+     --txt --muted                   body text, secondary text (both meet 4.5:1 on every surface)
+     --accent --accent-hi            download, links, the active control; a lighter tint of it
+     --accent2                       upload
+     --good --warn --bad             status (online, degraded, down); kept apart in every theme
+     --cb-good --cb-warn --cb-bad    the colour-blind-safe status set (Okabe-Ito based), swapped
+                                     in by data-status="cb"
+     --hilite                        the brightest mark (comet heads, the home dot)
+     --land --land-line --map-bg     the flat map; --ocean0..2 and --atmo the globe
+     --shade-lo                      the low end of the countries-by-traffic shading
+     --tip-bg --header-a --header-b --shadow
+   A test (ThemeContrastTests) reads this file and checks WCAG AA for every theme: keep every
+   colour a six-digit hex so it can. */
+
+:root, [data-theme="default"] {
+  color-scheme: dark;
+  --bg:#0b0e17; --panel:#141826; --panel2:#1a1f30; --line:#252b40; --line2:#303852;
+  --txt:#e8eaf2; --muted:#9199b0;
+  --accent:#38d9c8; --accent-hi:#7beeff; --accent2:#e0679f;
+  --good:#5fd08a; --warn:#f0b45c; --bad:#e8687a;
+  --cb-good:#56b4e9; --cb-warn:#e69f00; --cb-bad:#cc79a7;
+  --hilite:#ffffff;
+  --land:#232a44; --land-line:#39415f; --map-bg:#0a0d18;
+  --ocean0:#123077; --ocean1:#0a1a4d; --ocean2:#060f33; --atmo:#22e3ff; --shade-lo:#1d3a6e;
+  --tip-bg:#0b0e17; --header-a:#121624; --header-b:#0d1019; --shadow:#000000;
+}
+
+[data-theme="kuntry"] {
+  color-scheme: dark;
+  --bg:#0a0d12; --panel:#12171f; --panel2:#19202a; --line:#232c38; --line2:#2e3946;
+  --txt:#efe9de; --muted:#a8a194;
+  --accent:#e9a23b; --accent-hi:#f6cf8a; --accent2:#3fd0c9;
+  --good:#6cc56f; --warn:#f2d14b; --bad:#ec6a58;
+  --cb-good:#56b4e9; --cb-warn:#e69f00; --cb-bad:#cc79a7;
+  --hilite:#fff6e6;
+  --land:#1f2630; --land-line:#3a4452; --map-bg:#080b10;
+  --ocean0:#1a2a38; --ocean1:#111c26; --ocean2:#080d13; --atmo:#e9a23b; --shade-lo:#3a2a12;
+  --tip-bg:#0a0d12; --header-a:#11161d; --header-b:#0c1015; --shadow:#000000;
+}
+
+[data-theme="midnight"] {
+  color-scheme: dark;
+  --bg:#0b1426; --panel:#111d35; --panel2:#17264a; --line:#22325a; --line2:#2d3f6e;
+  --txt:#e6ecfa; --muted:#9dadcf;
+  --accent:#5c97ff; --accent-hi:#a6c6ff; --accent2:#ff8ab3;
+  --good:#4fd18b; --warn:#f2c14e; --bad:#ff6b6b;
+  --cb-good:#56b4e9; --cb-warn:#e69f00; --cb-bad:#cc79a7;
+  --hilite:#ffffff;
+  --land:#1a2a4d; --land-line:#33477a; --map-bg:#081020;
+  --ocean0:#14306e; --ocean1:#0c1d47; --ocean2:#07112b; --atmo:#4c8dff; --shade-lo:#1c3566;
+  --tip-bg:#0b1426; --header-a:#101c33; --header-b:#0b1426; --shadow:#000000;
+}
+
+[data-theme="graphite"] {
+  color-scheme: dark;
+  --bg:#1c1f24; --panel:#24282e; --panel2:#2c3138; --line:#363c44; --line2:#444b55;
+  --txt:#eceff3; --muted:#a9b1bc;
+  --accent:#5ac8fa; --accent-hi:#a8e3fd; --accent2:#ff9f6b;
+  --good:#63d68a; --warn:#ffd36b; --bad:#ff6b78;
+  --cb-good:#56b4e9; --cb-warn:#e69f00; --cb-bad:#cc79a7;
+  --hilite:#ffffff;
+  --land:#30353d; --land-line:#4a525d; --map-bg:#181a1e;
+  --ocean0:#2a3a4a; --ocean1:#202a35; --ocean2:#171c22; --atmo:#5ac8fa; --shade-lo:#24404f;
+  --tip-bg:#1c1f24; --header-a:#24282e; --header-b:#1c1f24; --shadow:#000000;
+}
+
+[data-theme="terminal"] {
+  color-scheme: dark;
+  --bg:#050805; --panel:#0a110a; --panel2:#0f1a10; --line:#1a2b1b; --line2:#254027;
+  --txt:#d6ffe0; --muted:#86c796;
+  --accent:#39ff7a; --accent-hi:#a6ffc2; --accent2:#ffcc33;
+  --good:#39ff7a; --warn:#ffcc33; --bad:#ff5c5c;
+  --cb-good:#56b4e9; --cb-warn:#e69f00; --cb-bad:#cc79a7;
+  --hilite:#eaffef;
+  --land:#0f2412; --land-line:#1f4a25; --map-bg:#030503;
+  --ocean0:#0a2a12; --ocean1:#06190b; --ocean2:#030b05; --atmo:#39ff7a; --shade-lo:#0f3a1a;
+  --tip-bg:#050805; --header-a:#0a110a; --header-b:#050805; --shadow:#000000;
+}
+
+[data-theme="amber-crt"] {
+  color-scheme: dark;
+  --bg:#0e0a04; --panel:#171107; --panel2:#1f180b; --line:#2e2410; --line2:#3e3116;
+  --txt:#ffe7b8; --muted:#d1ad74;
+  --accent:#ffb000; --accent-hi:#ffd77a; --accent2:#ff6a3d;
+  --good:#9fe870; --warn:#ffe066; --bad:#ff5c5c;
+  --cb-good:#56b4e9; --cb-warn:#e69f00; --cb-bad:#cc79a7;
+  --hilite:#fff3d6;
+  --land:#2a1f0c; --land-line:#4a3814; --map-bg:#0a0703;
+  --ocean0:#2e210a; --ocean1:#1d1506; --ocean2:#0f0b03; --atmo:#ffb000; --shade-lo:#3d2a05;
+  --tip-bg:#0e0a04; --header-a:#171107; --header-b:#0e0a04; --shadow:#000000;
+}
+
+[data-theme="arctic"] {
+  color-scheme: dark;
+  --bg:#1e2430; --panel:#262d3b; --panel2:#2e3646; --line:#3b4455; --line2:#4c566a;
+  --txt:#eceff4; --muted:#b0bacb;
+  --accent:#88c0d0; --accent-hi:#c3e2ea; --accent2:#c4a0bf;
+  --good:#a3be8c; --warn:#ebcb8b; --bad:#e8848c;
+  --cb-good:#56b4e9; --cb-warn:#e69f00; --cb-bad:#cc79a7;
+  --hilite:#ffffff;
+  --land:#3b4455; --land-line:#58647b; --map-bg:#1a1f29;
+  --ocean0:#2e3e54; --ocean1:#252f3f; --ocean2:#1a212c; --atmo:#88c0d0; --shade-lo:#3b5566;
+  --tip-bg:#1e2430; --header-a:#262d3b; --header-b:#1e2430; --shadow:#000000;
+}
+
+[data-theme="nightshade"] {
+  color-scheme: dark;
+  --bg:#17121f; --panel:#1f1829; --panel2:#281f35; --line:#352a46; --line2:#45375a;
+  --txt:#efe8f7; --muted:#b2a6c7;
+  --accent:#b48cff; --accent-hi:#dac6ff; --accent2:#ff79c6;
+  --good:#6ee7a0; --warn:#ffd27a; --bad:#ff6b81;
+  --cb-good:#56b4e9; --cb-warn:#e69f00; --cb-bad:#e09cc4;
+  --hilite:#ffffff;
+  --land:#2c2240; --land-line:#4a3a66; --map-bg:#120e18;
+  --ocean0:#2a1d4d; --ocean1:#1d1435; --ocean2:#120c21; --atmo:#b48cff; --shade-lo:#3a2766;
+  --tip-bg:#17121f; --header-a:#1f1829; --header-b:#17121f; --shadow:#000000;
+}
+
+[data-theme="ocean"] {
+  color-scheme: dark;
+  --bg:#04202a; --panel:#082a37; --panel2:#0d3444; --line:#154455; --line2:#1f5568;
+  --txt:#e3f6f8; --muted:#95c0c8;
+  --accent:#2ec4b6; --accent-hi:#93e8df; --accent2:#ffbf69;
+  --good:#7ee081; --warn:#ffe066; --bad:#ff6b6b;
+  --cb-good:#56b4e9; --cb-warn:#e69f00; --cb-bad:#e09cc4;
+  --hilite:#ffffff;
+  --land:#0f3b4a; --land-line:#1f6075; --map-bg:#031820;
+  --ocean0:#0b4a5e; --ocean1:#06303e; --ocean2:#031a22; --atmo:#2ec4b6; --shade-lo:#0e4f55;
+  --tip-bg:#04202a; --header-a:#082a37; --header-b:#04202a; --shadow:#000000;
+}
+
+[data-theme="forest"] {
+  color-scheme: dark;
+  --bg:#0f1a12; --panel:#15241a; --panel2:#1c2e22; --line:#263d2d; --line2:#33503b;
+  --txt:#e8f0e6; --muted:#a8bda4;
+  --accent:#7bc47f; --accent-hi:#bfe5c0; --accent2:#c8a165;
+  --good:#5fd38a; --warn:#ecd06f; --bad:#f2716e;
+  --cb-good:#56b4e9; --cb-warn:#e69f00; --cb-bad:#cc79a7;
+  --hilite:#f4fff2;
+  --land:#1f3326; --land-line:#355a40; --map-bg:#0b140e;
+  --ocean0:#163a2a; --ocean1:#0f271c; --ocean2:#08150f; --atmo:#7bc47f; --shade-lo:#1d4a2b;
+  --tip-bg:#0f1a12; --header-a:#15241a; --header-b:#0f1a12; --shadow:#000000;
+}
+
+[data-theme="sunset"] {
+  color-scheme: dark;
+  --bg:#1e1024; --panel:#28152f; --panel2:#321b3a; --line:#42244b; --line2:#55305f;
+  --txt:#fbe9ee; --muted:#c9aabf;
+  --accent:#ff7a45; --accent-hi:#ffb594; --accent2:#c39bff;
+  --good:#6fdc8c; --warn:#ffd166; --bad:#ff5d73;
+  --cb-good:#56b4e9; --cb-warn:#e69f00; --cb-bad:#e09cc4;
+  --hilite:#fff4ef;
+  --land:#36203f; --land-line:#5a3a66; --map-bg:#170c1c;
+  --ocean0:#3a1a4a; --ocean1:#271132; --ocean2:#160a1c; --atmo:#ff7a45; --shade-lo:#5a2a3a;
+  --tip-bg:#1e1024; --header-a:#28152f; --header-b:#1e1024; --shadow:#000000;
+}
+
+[data-theme="desert"] {
+  color-scheme: dark;
+  --bg:#231c14; --panel:#2c241a; --panel2:#352c20; --line:#44392b; --line2:#574937;
+  --txt:#f3eadc; --muted:#c4b49b;
+  --accent:#d9b48f; --accent-hi:#eedac4; --accent2:#3cc8c0;
+  --good:#8fcf7a; --warn:#f0c75e; --bad:#f2786a;
+  --cb-good:#56b4e9; --cb-warn:#e69f00; --cb-bad:#e09cc4;
+  --hilite:#fffaf2;
+  --land:#3b3022; --land-line:#5c4c36; --map-bg:#1c160f;
+  --ocean0:#3a3224; --ocean1:#2a2319; --ocean2:#19140e; --atmo:#d9b48f; --shade-lo:#5a4528;
+  --tip-bg:#231c14; --header-a:#2c241a; --header-b:#231c14; --shadow:#000000;
+}
+
+[data-theme="daylight"] {
+  color-scheme: light;
+  --bg:#f7f8fa; --panel:#ffffff; --panel2:#eef1f5; --line:#dde2ea; --line2:#c3ccd9;
+  --txt:#1a1f2b; --muted:#566074;
+  --accent:#1a64d6; --accent-hi:#5b95f0; --accent2:#c2185b;
+  --good:#1a7f37; --warn:#9a6700; --bad:#cf222e;
+  --cb-good:#0072b2; --cb-warn:#a86b00; --cb-bad:#b4006e;
+  --hilite:#0b1220;
+  --land:#dfe5ee; --land-line:#b4bfcf; --map-bg:#e9eef5;
+  --ocean0:#cfe0f5; --ocean1:#dce8f7; --ocean2:#e9f0fa; --atmo:#1f6feb; --shade-lo:#c6d8f5;
+  --tip-bg:#ffffff; --header-a:#ffffff; --header-b:#f3f5f8; --shadow:#5a6478;
+}
+
+[data-theme="paper"] {
+  color-scheme: light;
+  --bg:#f5efe2; --panel:#fbf7ee; --panel2:#efe7d6; --line:#e0d5bf; --line2:#cbbb9c;
+  --txt:#2b241b; --muted:#665947;
+  --accent:#a04822; --accent-hi:#cf7f5c; --accent2:#2f6f8f;
+  --good:#2e7d32; --warn:#8a6100; --bad:#b3261e;
+  --cb-good:#0072b2; --cb-warn:#a86b00; --cb-bad:#b4006e;
+  --hilite:#1d1710;
+  --land:#e6dcc6; --land-line:#c2b394; --map-bg:#efe7d6;
+  --ocean0:#d9e2e0; --ocean1:#e3e8e2; --ocean2:#ece9df; --atmo:#b5532a; --shade-lo:#ead2bf;
+  --tip-bg:#fbf7ee; --header-a:#fbf7ee; --header-b:#f2ead9; --shadow:#6b5e4b;
+}
+
+[data-theme="high-contrast"] {
+  color-scheme: dark;
+  --bg:#000000; --panel:#000000; --panel2:#0d0d0d; --line:#6b6b6b; --line2:#a0a0a0;
+  --txt:#ffffff; --muted:#e0e0e0;
+  --accent:#ffd400; --accent-hi:#fff099; --accent2:#00e5ff;
+  --good:#00ff66; --warn:#ff9f00; --bad:#ff4d4d;
+  --cb-good:#56b4e9; --cb-warn:#e69f00; --cb-bad:#e09cc4;
+  --hilite:#ffffff;
+  --land:#1a1a1a; --land-line:#8a8a8a; --map-bg:#000000;
+  --ocean0:#0a0a0a; --ocean1:#050505; --ocean2:#000000; --atmo:#ffd400; --shade-lo:#333333;
+  --tip-bg:#000000; --header-a:#000000; --header-b:#000000; --shadow:#000000;
+}
+
+/* The colour-blind-safe status option: the theme's own safe set replaces good/warn/bad. */
+:root[data-status="cb"] { --good:var(--cb-good); --warn:var(--cb-warn); --bad:var(--cb-bad); }

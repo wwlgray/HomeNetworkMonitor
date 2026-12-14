@@ -20,6 +20,19 @@ public static class SettingsStore
     public const string RouterSnmpCommunityKey = "router_snmp_community";
     public const string TitleKey = "title";
 
+    // Themes: what a browser that has not picked one is shown. Each browser's own pick is kept in
+    // that browser and wins; these are only the starting point.
+    public const string ThemeKey = "theme_default";
+    public const string ThemeAutoDarkKey = "theme_auto_dark";
+    public const string ThemeAutoLightKey = "theme_auto_light";
+
+    /// <summary>The dashboard's themes, in the picker's order. themes.css holds their colours; a
+    /// test keeps this list and that file in step.</summary>
+    public static readonly string[] DarkThemes =
+        ["default", "kuntry", "midnight", "graphite", "terminal", "amber-crt", "arctic", "nightshade",
+         "ocean", "forest", "sunset", "desert", "high-contrast"];
+    public static readonly string[] LightThemes = ["daylight", "paper"];
+
     // Ingest. Flow listening is off by default: production runs the container on 5514 and the
     // .NET service only takes a UDP port after the cutover (the runbook says when).
     public const string FlowListenKey = "flow_listen";
@@ -72,6 +85,14 @@ public static class SettingsStore
             Default: "5514"),
         new(TitleKey, "Page title", SettingKind.Text, "Display",
             "Shown in the browser tab and on the login page.", Default: "Home Network Monitor"),
+        new(ThemeKey, "Default theme", SettingKind.Choice, "Display",
+            "What a browser that has not picked a theme sees. Each browser's own pick (the palette " +
+            "button) is kept in that browser and wins. Auto follows the device's light or dark setting.",
+            Choices: ["auto", .. DarkThemes, .. LightThemes], Default: "default"),
+        new(ThemeAutoDarkKey, "Auto: dark theme", SettingKind.Choice, "Display",
+            "The theme Auto uses when the device is in dark mode.", Choices: DarkThemes, Default: "default"),
+        new(ThemeAutoLightKey, "Auto: light theme", SettingKind.Choice, "Display",
+            "The theme Auto uses when the device is in light mode.", Choices: LightThemes, Default: "daylight"),
         new(SiteUrlKey, "Website URL", SettingKind.Text, "Website",
             "Where this service pushes snapshots, e.g. https://example.com. " +
             "Pushing stays off until this is set.", DependsOn: "peplink"),

@@ -14,6 +14,9 @@
   // coordinates - Wakulla County's corner of Florida, invented, no real address.
   const HOME = HNM.home || { lat: 28.3, lon: -81.6 };
   const $ = (s, r = document) => r.querySelector(s);
+  // A theme colour as the browser resolved it, for the few places that compute with colours
+  // (d3 interpolation). Everything else paints with var(--name) directly.
+  const cssVar = name => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
   const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   const fmt = d3.format(",");
   const bytes = b => { b = +b || 0; const u = ["B", "KB", "MB", "GB", "TB"]; let i = 0; while (b >= 1000 && i < u.length - 1) { b /= 1000; i++; } return `${b >= 100 || i === 0 ? Math.round(b) : b.toFixed(1)} ${u[i]}`; };
@@ -22,7 +25,13 @@
   const clock = ts => new Date(ts * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
   const dayClock = ts => new Date(ts * 1000).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
   const place = e => [e.city, e.country].filter(Boolean).join(", ") || "Unknown";
-  const flag = cc => cc ? `<img class="flag" src="${STATIC}/flags/${esc(cc.toLowerCase())}.svg" alt="${esc(cc)}" width="18" height="13" onerror="this.replaceWith(document.createTextNode('${esc(cc)} '))">` : "";
+  // A flag with no file falls back to its country code. Not an inline onerror: the CSP
+  // (script-src 'self') refuses inline handlers, so one listener catches every flag's error.
+  const flag = cc => cc ? `<img class="flag" src="${STATIC}/flags/${esc(cc.toLowerCase())}.svg" alt="${esc(cc)}" width="18" height="13">` : "";
+  document.addEventListener("error", e => {
+    const img = e.target;
+    if (img instanceof HTMLImageElement && img.classList.contains("flag")) img.replaceWith(document.createTextNode(`${img.alt} `));
+  }, true);
   const shortOrg = o => (o || "").replace(/,? (Inc|LLC|Ltd|Limited|Corporation|Corp|PBC|B\.V|S\.A|GmbH|PTE\. LTD|Pte Ltd)\.?$/i, "").slice(0, 26);
 
   const S = {
@@ -115,8 +124,8 @@
     const y = d3.scaleLinear().domain([0, d3.max(S.rateHistory, d => Math.max(d[0], d[1])) || 1]).range([H - 2, 2]);
     const area = d3.area().x((d, i) => x(i)).y0(H).y1(d => y(d[0])).curve(d3.curveCatmullRom);
     const line = d3.line().x((d, i) => x(i)).y(d => y(d[0])).curve(d3.curveCatmullRom);
-    svg.selectAll("path.a").data([S.rateHistory]).join("path").attr("class", "a").attr("d", area).attr("fill", "#38d9c822");
-    svg.selectAll("path.l").data([S.rateHistory]).join("path").attr("class", "l").attr("d", line).attr("fill", "none").attr("stroke", "#38d9c8").attr("stroke-width", 1.5);
+    svg.selectAll("path.a").data([S.rateHistory]).join("path").attr("class", "a").attr("d", area).style("fill", "var(--accent)").style("fill-opacity", 0.13);
+    svg.selectAll("path.l").data([S.rateHistory]).join("path").attr("class", "l").attr("d", line).attr("fill", "none").style("stroke", "var(--accent)").attr("stroke-width", 1.5);
   }
 
   // ------------------------------------------------------------------ KPIs
@@ -145,20 +154,20 @@
     svg.selectAll("*").remove();
     if (pts.length === 0) {
       svg.append("text").attr("x", W / 2).attr("y", H / 2).attr("text-anchor", "middle")
-        .attr("fill", "#8b93ab").attr("font-size", 12).text("No traffic in this window");
+        .style("fill", "var(--muted)").attr("font-size", 12).text("No traffic in this window");
       return;
     }
     const x = d3.scaleLinear().domain([pts[0].t, pts[pts.length - 1].t + tr.bucket]).range([0, W]);
     const y = d3.scaleLinear().domain([0, d3.max(pts, p => Math.max(p.up, p.down)) || 1]).nice().range([H - 18, 6]);
     const xAxis = d3.axisBottom(x).ticks(6).tickFormat(v => tr.window_s > 172800 ? dayClock(v) : clock(v));
     const yAxis = d3.axisLeft(y).ticks(4).tickFormat(bytes);
-    svg.append("g").attr("transform", `translate(0,${H - 18})`).call(xAxis).call(g => g.selectAll("text").attr("fill", "#8b93ab").attr("font-size", 10))
-      .call(g => g.selectAll("line").attr("stroke", "#252b40")).call(g => g.select(".domain").attr("stroke", "#252b40"));
-    svg.append("g").attr("transform", "translate(46,0)").call(yAxis).call(g => g.selectAll("text").attr("fill", "#8b93ab").attr("font-size", 10))
-      .call(g => g.selectAll("line").attr("stroke", "#252b40")).call(g => g.select(".domain").attr("stroke", "#252b40"));
+    svg.append("g").attr("transform", `translate(0,${H - 18})`).call(xAxis).call(g => g.selectAll("text").style("fill", "var(--muted)").attr("font-size", 10))
+      .call(g => g.selectAll("line").style("stroke", "var(--line)")).call(g => g.select(".domain").style("stroke", "var(--line)"));
+    svg.append("g").attr("transform", "translate(46,0)").call(yAxis).call(g => g.selectAll("text").style("fill", "var(--muted)").attr("font-size", 10))
+      .call(g => g.selectAll("line").style("stroke", "var(--line)")).call(g => g.select(".domain").style("stroke", "var(--line)"));
     const inner = svg.append("g").attr("transform", "translate(46,0)");
     inner.append("g").selectAll("line").data(y.ticks(4)).join("line")
-      .attr("x1", 0).attr("x2", W - 46).attr("y1", y).attr("y2", y).attr("stroke", "#1a1f30");
+      .attr("x1", 0).attr("x2", W - 46).attr("y1", y).attr("y2", y).style("stroke", "var(--panel2)");
 
     // Scrub: the chart shows the whole window, and the scrubber selects a sub-window of it.
     // At 1 (now) everything is shown; dragging left narrows to the most recent slice.
@@ -171,10 +180,10 @@
     const line = d3.line().x(p => x(p.t)).y(p => y(p.down)).curve(d3.curveMonotoneX);
     const areaU = d3.area().x(p => x(p.t)).y0(H - 18).y1(p => y(p.up)).curve(d3.curveMonotoneX);
     const lineU = d3.line().x(p => x(p.t)).y(p => y(p.up)).curve(d3.curveMonotoneX);
-    inner.append("path").datum(shown).attr("d", area).attr("fill", "#38d9c822");
-    inner.append("path").datum(shown).attr("d", areaU).attr("fill", "#e0679f1e");
-    inner.append("path").datum(shown).attr("d", line).attr("fill", "none").attr("stroke", "#38d9c8").attr("stroke-width", 1.6);
-    inner.append("path").datum(shown).attr("d", lineU).attr("fill", "none").attr("stroke", "#e0679f").attr("stroke-width", 1.6);
+    inner.append("path").datum(shown).attr("d", area).style("fill", "var(--accent)").style("fill-opacity", 0.13);
+    inner.append("path").datum(shown).attr("d", areaU).style("fill", "var(--accent2)").style("fill-opacity", 0.12);
+    inner.append("path").datum(shown).attr("d", line).attr("fill", "none").style("stroke", "var(--accent)").attr("stroke-width", 1.6);
+    inner.append("path").datum(shown).attr("d", lineU).attr("fill", "none").style("stroke", "var(--accent2)").attr("stroke-width", 1.6);
 
     // Hover tooltip: nearest bucket.
     const tip = $("#chart-tip");
@@ -185,7 +194,7 @@
       for (const p of shown) { const d = Math.abs(p.t - t); if (d < bestD) { bestD = d; best = p; } }
       if (!best) { tip.hidden = true; return; }
       tip.hidden = false;
-      tip.innerHTML = `<b>${dayClock(best.t)}</b><br><span style="color:#38d9c8">↓ ${bytes(best.down)}</span> · <span style="color:#e0679f">↑ ${bytes(best.up)}</span>`;
+      tip.innerHTML = `<b>${dayClock(best.t)}</b><br><span style="color:var(--accent)">↓ ${bytes(best.down)}</span> · <span style="color:var(--accent2)">↑ ${bytes(best.up)}</span>`;
       const box = wrap.getBoundingClientRect();
       tip.style.left = Math.min(box.width - 150, Math.max(0, mx - 60)) + "px";
       tip.style.top = "8px";
@@ -298,11 +307,13 @@
     const max = d3.max(pts, p => p.up + p.down) || 1;
     const r = d3.scaleSqrt().domain([0, max]).range([2, 10]);
     TMMap.setLayer({
-      shade: { by, from: "#1d3a6e", to: "#38d9c8", cls: "" },
+      // d3 interpolates the shading in script, so it needs the colours themselves: read the
+      // theme's now; a theme change re-renders.
+      shade: { by, from: cssVar("--shade-lo"), to: cssVar("--accent"), cls: "" },
       points: pts.map(p => ({
-        lon: p.lon, lat: p.lat, r: r(p.up + p.down), cls: "dst", key: p.lat + "," + p.lon, color: "cyan",
-        tip: `${flag(p.cc)}<b>${esc(place(p))}</b><br><span style="color:#8b93ab">${esc(p.orgs.join(", "))}</span><br>
-              <span style="color:#38d9c8">↓ ${bytes(p.down)}</span> · <span style="color:#e0679f">↑ ${bytes(p.up)}</span> · ${p.remotes} host${p.remotes === 1 ? "" : "s"}`,
+        lon: p.lon, lat: p.lat, r: r(p.up + p.down), cls: "dst", key: p.lat + "," + p.lon,
+        tip: `${flag(p.cc)}<b>${esc(place(p))}</b><br><span style="color:var(--muted)">${esc(p.orgs.join(", "))}</span><br>
+              <span style="color:var(--accent)">↓ ${bytes(p.down)}</span> · <span style="color:var(--accent2)">↑ ${bytes(p.up)}</span> · ${p.remotes} host${p.remotes === 1 ? "" : "s"}`,
       })),
       arcs: h ? pts.slice(0, 90).map(p => ({ from: h, to: [p.lon, p.lat], w: Math.sqrt((p.up + p.down) / max), cls: "" })) : [],
       labels: pts.slice(0, 6).map(p => ({ lon: p.lon, lat: p.lat, key: p.lat + "," + p.lon, text: shortOrg(p.orgs[0]) || p.city || "", sub: `${p.city || p.country || ""} · ${bytes(p.up + p.down)}` })),
@@ -420,6 +431,9 @@
   if (HNM.admin) $("#btn-ips").hidden = false;
 
   window.addEventListener("resize", () => { if (S.stats) { renderChart(S.stats); if (S.mapReady) TMMap.reset(); } });
+  // A theme change: most marks paint with var(--name) and follow by themselves; the country
+  // shading is interpolated in script from the theme's colours, so redraw everything once.
+  window.addEventListener("hnm-theme", () => { if (S.stats) render(); });
   fetchStats();
   initMap();
   setInterval(fetchStats, 5000);

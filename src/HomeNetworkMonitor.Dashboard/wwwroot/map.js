@@ -25,14 +25,18 @@
       const m = f.append("feMerge"); m.append("feMergeNode").attr("in", "b"); m.append("feMergeNode").attr("in", "SourceGraphic");
     };
     glow("glow", 2.2); glow("glow-strong", 4);
-    const lin = (id, a, b) => { const g = d.append("linearGradient").attr("id", id); g.append("stop").attr("offset", "0%").attr("stop-color", a); g.append("stop").attr("offset", "100%").attr("stop-color", b); };
-    lin("arcGrad", "#ff2d55", "#ff9db0"); lin("arcGradT", "#7beeff", "#2a7cff");
-    const rad = (id, stops) => { const g = d.append("radialGradient").attr("id", id); stops.forEach(([o, c, a]) => g.append("stop").attr("offset", o).attr("stop-color", c).attr("stop-opacity", a)); };
-    rad("ocean", [["0%", "#123077", 1], ["70%", "#0a1a4d", 1], ["100%", "#060f33", 1]]);
-    rad("atmo", [["78%", "#22e3ff", 0], ["86%", "#22e3ff", 0.28], ["93%", "#2a7cff", 0.12], ["100%", "#2a7cff", 0]]);
+    // Every stop paints with a theme variable through style (an SVG attribute cannot read
+    // var()), so a theme change recolours the globe without rebuilding it.
+    const stop = (g, offset, color, opacity = 1) =>
+      g.append("stop").attr("offset", offset).style("stop-color", color).style("stop-opacity", opacity);
+    const lin = (id, a, b) => { const g = d.append("linearGradient").attr("id", id); stop(g, "0%", a); stop(g, "100%", b); };
+    lin("arcGrad", "var(--bad)", "var(--warn)"); lin("arcGradT", "var(--accent-hi)", "var(--accent)");
+    const rad = (id, stops) => { const g = d.append("radialGradient").attr("id", id); stops.forEach(([o, c, a]) => stop(g, o, c, a)); };
+    rad("ocean", [["0%", "var(--ocean0)", 1], ["70%", "var(--ocean1)", 1], ["100%", "var(--ocean2)", 1]]);
+    rad("atmo", [["78%", "var(--atmo)", 0], ["86%", "var(--atmo)", 0.28], ["93%", "var(--accent)", 0.12], ["100%", "var(--accent)", 0]]);
     const rg = d.append("linearGradient").attr("id", "radar").attr("x1", "0").attr("y1", "0").attr("x2", "1").attr("y2", "0");
-    rg.append("stop").attr("offset", "0%").attr("stop-color", "#22e3ff").attr("stop-opacity", 0);
-    rg.append("stop").attr("offset", "100%").attr("stop-color", "#22e3ff").attr("stop-opacity", 0.55);
+    stop(rg, "0%", "var(--atmo)", 0);
+    stop(rg, "100%", "var(--atmo)", 0.55);
   }
 
   M.init = async (svgSel, wrapSel, hooks = {}) => {
@@ -279,7 +283,7 @@
     if (!proj || document.hidden || M.comets.length > 40) return;
     const arc = makeArc(from, to);
     M.comets.push({ arc, t: 0, v: 0.55 + Math.random() * 0.2, kind, trail: [] });
-    const a = arcPoint(arc, 0); if (a) ping(a, kind === "flow" ? "#7beeff" : kind === "out" ? "#ffb020" : "#ff2d55");
+    const a = arcPoint(arc, 0); if (a) ping(a, kind === "flow" ? "var(--accent-hi)" : kind === "out" ? "var(--warn)" : "var(--bad)");
   };
   function ping([x, y], color) {
     gLive.append("circle").attr("class", "ping").attr("cx", x).attr("cy", y).attr("r", 2).style("stroke", color)
@@ -313,7 +317,7 @@
         c.t += c.v * dt;
         const xy = arcPoint(c.arc, Math.min(1, c.t));
         c.trail.unshift(xy); if (c.trail.length > 14) c.trail.pop();
-        if (c.t >= 1) { done.push(c); const end = arcPoint(c.arc, 1); if (end) ping(end, "#22e3ff"); }
+        if (c.t >= 1) { done.push(c); const end = arcPoint(c.arc, 1); if (end) ping(end, "var(--atmo)"); }
         if (!c.node) {
           c.node = gComets.append("g").attr("class", "comet " + c.kind);
           c.tail = c.node.append("path").attr("class", "tail").node();

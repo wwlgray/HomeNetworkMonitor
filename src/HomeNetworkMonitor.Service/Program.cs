@@ -453,8 +453,10 @@ app.MapGet("/api/health", (Store store, SitePublisher publisher, FakeRouterPolle
 app.MapGet("/", (Store store, HttpContext context) =>
 {
     context.Response.Headers.CacheControl = "no-store";
-    var title = SettingsStore.View(store).FirstOrDefault(s => s.Key == SettingsStore.TitleKey)?.Value;
-    var html = DashboardShell(title);
+    var view = SettingsStore.View(store);
+    string? Value(string key) => view.FirstOrDefault(s => s.Key == key)?.Value;
+    var html = DashboardShell(Value(SettingsStore.TitleKey), Value(SettingsStore.ThemeKey),
+        Value(SettingsStore.ThemeAutoDarkKey), Value(SettingsStore.ThemeAutoLightKey));
     return Results.Content(html, "text/html; charset=utf-8");
 }).RequireAuthorization();
 
@@ -491,17 +493,15 @@ return 0;
 /// static-asset prefix: the Dashboard RCL's assets are served under
 /// /_content/HomeNetworkMonitor.Dashboard, which is where the browser fetches css, js, vendor
 /// data and flags from.</summary>
-static string DashboardShell(string? title)
+static string DashboardShell(string? title, string? theme, string? autoDark, string? autoLight)
 {
     var path = DashboardShellPath();
     var html = File.Exists(path)
         ? File.ReadAllText(path)
         : "<!DOCTYPE html><html lang=\"en\"><head><meta charset=\"utf-8\"><title>Home Network Monitor</title></head><body>" +
           "<p>Dashboard page not found. Rebuild the service.</p></body></html>";
-    var safeTitle = string.IsNullOrWhiteSpace(title) ? "Home Network Monitor" : WebUtility.HtmlEncode(title);
-    // The shell's <title> and brand line are the only things the title setting changes.
-    html = html.Replace("{{TITLE}}", safeTitle).Replace("__STATIC__", "/_content/HomeNetworkMonitor.Dashboard");
-    return html;
+    // The title and the default theme are the only settings the shell carries.
+    return DashboardConfig.PatchShell(html, title, theme, autoDark, autoLight);
 }
 
 static string LocalOnly(string? url) =>
