@@ -97,7 +97,11 @@
     const clients = rt.clients || [];
     $("#dev-online").textContent = `${clients.length}`;
     const wired = clients.filter(c => c.type === "ethernet").length;
-    $("#dev-online-sub").textContent = `${wired} wired · ${clients.length - wired} wireless`;
+    // A host that only knows who is online (the website) sends clients without a type; say
+    // that, rather than counting every one of them as wireless.
+    $("#dev-online-sub").textContent = clients.some(c => c.type)
+      ? `${wired} wired · ${clients.length - wired} wireless`
+      : "online now";
     const dot = $("#live-dot");
     dot.className = "live-dot" + (rt.ok ? "" : " stale");
     dot.title = rt.ok ? `last poll ${ago(rt.updated)}` : rt.error || "no router";
@@ -336,6 +340,9 @@
     panel.hidden = false; btn.classList.add("on");
     const list = $("#ip-list");
     list.innerHTML = `<div class="empty">Loading…</div>`;
+    // A remote host (the website) sets HNM.reveal: it hands out one value per click by the
+    // device's opaque key, never a list. The home service leaves it unset and keeps the list.
+    if (HNM.reveal) { showRevealList(list); return; }
     try {
       const r = await fetch(`${API}/api/devices/ips`);
       if (!r.ok) { list.innerHTML = `<div class="empty">Not allowed (${r.status}).</div>`; return; }
@@ -346,6 +353,28 @@
         <div class="ips">${d.ips.map(ip => `<span>${esc(ip.ip)}</span>`).join("") || "<span>no IPs yet</span>"}</div>
       </div>`).join("") || `<div class="empty">No devices yet.</div>`;
     } catch { list.innerHTML = `<div class="empty">Could not load.</div>`; }
+  }
+
+  // The per-click variant: the devices come from the stats payload (names and keys only), and
+  // each IP or MAC button asks HNM.reveal for that one value.
+  function showRevealList(list) {
+    const devices = ((S.stats && S.stats.inventory) || []).filter(d => d.device_key);
+    list.innerHTML = devices.map(d => `<div class="ip-device">
+        <div class="nm">${esc(d.name || "Unnamed device")}${d.online ? " · online" : ""}</div>
+        <div class="ips">
+          <button class="ghost reveal" data-kind="ip" data-key="${esc(d.device_key)}">Show IP</button>
+          <button class="ghost reveal" data-kind="mac" data-key="${esc(d.device_key)}">Show MAC</button>
+        </div>
+      </div>`).join("") || `<div class="empty">No devices yet.</div>`;
+    list.querySelectorAll("button.reveal").forEach(b => b.addEventListener("click", async () => {
+      b.disabled = true;
+      try {
+        const r = await fetch(`${HNM.reveal}?kind=${b.dataset.kind}&device=${encodeURIComponent(b.dataset.key)}`);
+        const span = document.createElement("span");
+        span.textContent = r.ok ? (await r.json()).value : `not allowed (${r.status})`;
+        b.replaceWith(span);
+      } catch { b.disabled = false; }
+    }));
   }
 
   // ------------------------------------------------------------------ tabs + controls
