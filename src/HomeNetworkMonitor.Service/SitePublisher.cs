@@ -506,17 +506,23 @@ public sealed class SitePublisher : IDisposable
     }
 
     /// <summary>
-    /// The addresses push: one row per device in the inventory, keyed by MAC, with the IP the
-    /// device holds now and its MAC. This is the only payload that carries addresses - the design
-    /// says home sends the site everything a remote viewer needs - and the site reads the rows it
-    /// stores only through its admin-only reveal endpoint, one value per call.
+    /// The addresses push: one row per device in the inventory, keyed by its device_key, with the
+    /// IP the device holds now and its MAC. This is the only payload that carries addresses - the
+    /// design says home sends the site everything a remote viewer needs - and the site reads the
+    /// rows it stores only through its admin-only reveal endpoint, one value per call.
     ///
-    /// The MAC is the device_id: it is the inventory's key, and it is what the site looks a device
-    /// up by. The IP is the one with the most recent sighting, so a device that moved address shows
-    /// where it is now. A device with no IP yet has no row to send: there is nothing to reveal.
+    /// The key is what ties an address row to a device row on the site: the snapshot and rollup
+    /// device rows carry the same key, so the page can ask for one device's address by key
+    /// without ever carrying the MAC itself. The key is stable across restarts (same secret,
+    /// same MAC) and changes with the install's secret. The IP is the one with the most recent
+    /// sighting, so a device that moved address shows where it is now. A device with no IP yet
+    /// has no row to send: there is nothing to reveal.
     /// </summary>
     internal AddressesPush BuildAddresses()
     {
+        // The MAC and IP are read out first, then the keys are derived: DeviceKeys.For reads the
+        // secret from the store, and the store disposes the previous reader when a new query
+        // opens - deriving inside this read would close this reader mid-loop.
         var rows = _store.Query("""
             SELECT d.mac, i.ip
             FROM devices d
@@ -525,16 +531,24 @@ public sealed class SitePublisher : IDisposable
             ORDER BY d.last_seen DESC;
             """, r =>
             {
-                var rows = new List<PushAddress>();
+                var rows = new List<(string Mac, string Ip)>();
                 while (r.Read())
                 {
                     var mac = DeviceInventory.NormalizeMac(r.GetString(0));
                     if (mac is null) continue; // not six byte pairs: not a device the site can key on
-                    rows.Add(new PushAddress { DeviceId = mac, Ip = r.GetString(1), Mac = mac });
+                    rows.Add((mac, r.GetString(1)));
                 }
                 return rows;
             });
-        return new AddressesPush { Devices = rows };
+        return new AddressesPush
+        {
+            Devices = [.. rows.Select(r => new PushAddress
+            {
+                DeviceKey = DeviceKeys.For(_store, r.Mac),
+                Ip = r.Ip,
+                Mac = r.Mac,
+            })],
+        };
     }
 
     /// <summary>True when two address lists carry the same rows in the same order. Order matters
@@ -542,7 +556,7 @@ public sealed class SitePublisher : IDisposable
     /// sending it again is harmless.</summary>
     private static bool AddressesEqual(List<PushAddress> a, IReadOnlyList<PushAddress> b) =>
         a.Count == b.Count && !a.Where((x, i) =>
-            x.DeviceId != b[i].DeviceId || x.Ip != b[i].Ip || x.Mac != b[i].Mac).Any();
+            x.DeviceKey != b[i].DeviceKey || x.Ip != b[i].Ip || x.Mac != b[i].Mac).Any();
 
     /// <summary>Drains the event store into a bounded batch. The cap is the honest part: a burst
     /// beyond it is dropped and counted, and the payload says so rather than pretending.</summary>
@@ -692,9 +706,10 @@ public sealed class SitePublisher : IDisposable
         _store.Query("SELECT COUNT(*) FROM events WHERE t >= @since AND t < @until AND action='Denied';",
             r => { r.Read(); return (int)r.GetInt64(0); }, Window(since, until));
 
-    /// <summary>Per-device rows, named. The IP is used to look the name up and is then dropped -
-    /// it never reaches the payload. A device with no name is not sent at all: an unnamed row
-    /// would be an address by omission.</summary>
+    /// <summary>Per-device rows, named and keyed. The IP is used to look up the name and the MAC -
+    /// both are dropped afterwards; what crosses is the name, the numbers, and the device_key, the
+    /// opaque per-install key the site's reveal endpoint looks an address up by. A device with no
+    /// name is not sent at all: an unnamed row would be an address by omission.</summary>
     private IReadOnlyList<PushDevice> DeviceRows(long since, long? until = null, bool? online = null)
     {
         var rows = _store.Query("SELECT lan, SUM(up) up, SUM(down) down, SUM(flows) flows, " +
@@ -707,13 +722,14 @@ public sealed class SitePublisher : IDisposable
                 return rows;
             }, [.. Window(since, until), ("@limit", MaxDevicesPerPush)]);
 
-        // Names are resolved after the reader is closed: NameOf runs its own query, and the store
-        // disposes the previous reader when a new one opens.
+        // Names and keys are resolved after the reader is closed: NameOf and DeviceForIp run their
+        // own queries, and the store disposes the previous reader when a new one opens.
         return [.. rows
-            .Select(d => (Row: d, Name: _inventory.NameOf(d.Lan)))
+            .Select(d => (Row: d, Name: _inventory.NameOf(d.Lan), Mac: _store.DeviceForIp(d.Lan)))
             .Where(d => !string.IsNullOrWhiteSpace(d.Name))
             .Select(d => new PushDevice
             {
+                DeviceKey = d.Mac is null ? "" : DeviceKeys.For(_store, d.Mac),
                 Name = d.Name!.Trim(),
                 UpBytes = d.Row.Up,
                 DownBytes = d.Row.Down,

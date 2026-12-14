@@ -32,6 +32,11 @@ public static class SettingsStore
     public const string SitePushKey = "site_push_key";
     public const string SitePublicKeyKey = "site_public_key";
 
+    // The eye button's device key secret (see DeviceKeys in the service). A constant only: it is
+    // deliberately NOT a Definition below - the settings page has no business knowing it exists,
+    // and the API must never offer it.
+    public const string DeviceKeySecretKey = DeviceKeys.SecretKey;
+
     public static IReadOnlyList<SettingDefinition> Definitions { get; } =
     [
         new(RouterKey, "Router type", SettingKind.Choice, "Router",

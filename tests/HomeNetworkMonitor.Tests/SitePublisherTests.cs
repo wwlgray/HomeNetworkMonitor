@@ -1,4 +1,5 @@
 using System.Net;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -182,6 +183,17 @@ public class SitePublisherTests : IDisposable
         Assert.False(publisher.IsEnabled);
     }
 
+    /// <summary>A 12-hex-digit pattern that will not match inside a longer run of hex: a
+    /// device_key is 16 hex digits, and a naive <c>[0-9A-F]{12}</c> matches inside it. The
+    /// boundaries make the pattern mean "exactly 12 hex digits", which is what a MAC is.</summary>
+    private static readonly Regex MacRegex = new(@"(?<![0-9A-Fa-f])[0-9A-Fa-f]{12}(?![0-9A-Fa-f])",
+        RegexOptions.Compiled);
+
+    /// <summary>A 16-hex-digit pattern that will not match inside a longer run of hex. A MAC is
+    /// 12 hex digits and a device_key is 16, so with boundaries the two never confuse each other.</summary>
+    private static Regex KeyRegex(int length = DeviceKeys.KeyLength) =>
+        new($@"(?<![0-9A-Fa-f])[0-9A-Fa-f]{{{length}}}(?![0-9A-Fa-f])", RegexOptions.Compiled);
+
     // ---------------------------------------------------------------- the snapshot payload
 
     [Fact]
@@ -211,11 +223,19 @@ public class SitePublisherTests : IDisposable
         Assert.Equal(PushKinds.SnapshotWindowSeconds, snapshot.WindowSeconds);
 
         // The hard rule: no LAN IP, no MAC, anywhere in the bytes. The WAN's own public address
-        // is the only address allowed to cross, and it is already on the page.
+        // is the only address allowed to cross, and it is already on the page. The 12-hex pattern
+        // is boundary-aware: a device_key is 16 hex digits, and a naive pattern would match
+        // inside it - and a match inside a device_key is not a MAC.
         Assert.DoesNotContain("192.168.50.", json);
-        Assert.DoesNotMatch(new Regex(@"[0-9A-F]{12}", RegexOptions.IgnoreCase), json);
+        Assert.DoesNotMatch(MacRegex, json);
         Assert.DoesNotMatch(new Regex(@"[0-9A-F]{2}:[0-9A-F]{2}:[0-9A-F]{2}:[0-9A-F]{2}:[0-9A-F]{2}:[0-9A-F]{2}",
             RegexOptions.IgnoreCase), json);
+        // Every device row carries its key, and the key is 16 lowercase hex digits.
+        Assert.NotEmpty(wide.Devices);
+        Assert.All(wide.Devices, d =>
+        {
+            Assert.Matches($"^[0-9a-f]{{{DeviceKeys.KeyLength}}}$", d.DeviceKey);
+        });
     }
 
     [Fact]
@@ -260,7 +280,7 @@ public class SitePublisherTests : IDisposable
         Assert.All(rollup.Devices, d => Assert.Null(d.Online));
         Assert.NotEmpty(rollup.Devices);
         Assert.DoesNotContain("192.168.50.", json);
-        Assert.DoesNotMatch(new Regex(@"[0-9A-F]{12}", RegexOptions.IgnoreCase), json);
+        Assert.DoesNotMatch(MacRegex, json);
     }
 
     [Fact]
@@ -318,20 +338,90 @@ public class SitePublisherTests : IDisposable
         var push = publisher.BuildAddresses();
         var json = PushPayloadJson.Write(push);
 
-        // One row per device, keyed by MAC, with the IP the device holds now.
+        // One row per device, keyed by the opaque device_key, with the IP the device holds now
+        // and its MAC. The key is 16 lowercase hex digits; the MAC stays canonical.
         Assert.NotEmpty(push.Devices);
-        Assert.Equal(push.Devices.Select(d => d.DeviceId).Distinct().Count(), push.Devices.Count);
+        Assert.Equal(push.Devices.Select(d => d.DeviceKey).Distinct().Count(), push.Devices.Count);
         Assert.All(push.Devices, d =>
         {
-            Assert.Equal(d.Mac, d.DeviceId); // the device_id is the MAC
+            Assert.Matches($"^[0-9a-f]{{{DeviceKeys.KeyLength}}}$", d.DeviceKey);
             Assert.Matches(@"^[0-9A-F]{12}$", d.Mac); // canonical: upper-case hex, no separators
             Assert.Matches(@"^\d{1,3}(\.\d{1,3}){3}$", d.Ip);
         });
-        // A known device from the demo crossed, with its address.
-        Assert.Contains(push.Devices, d => d.DeviceId == DemoData.DemoMac(0) && d.Ip == DemoData.DemoIp(0));
+        // A known device from the demo crossed, with its address and the key the site would
+        // use to ask for it.
+        var deskTop = push.Devices.First(d => d.Mac == DemoData.DemoMac(0));
+        Assert.Equal(DemoData.DemoIp(0), deskTop.Ip);
+        Assert.Equal(DeviceKeys.For(_store, DemoData.DemoMac(0)), deskTop.DeviceKey);
         // And the payload carries nothing the inventory does not: no totals, no orgs, no points.
         Assert.DoesNotContain("up_bytes", json);
         Assert.DoesNotContain("org", json);
+        // The wire shape: device_key, ip, mac - and no device_id.
+        Assert.DoesNotContain("device_id", json);
+    }
+
+    [Fact]
+    public void A_device_key_is_stable_across_restarts()
+    {
+        // Same store, same MAC: the key is the same every time. A fresh publisher (a restart)
+        // reads the same secret from the store, so it derives the same key - the site's address
+        // rows keep matching the device rows after a restart.
+        Seed();
+        using var publisher = Publisher();
+        var first = DeviceKeys.For(_store, DemoData.DemoMac(0));
+        Assert.Equal(first, DeviceKeys.For(_store, DemoData.DemoMac(0)));
+        Assert.Equal(first, publisher.BuildAddresses().Devices
+            .Single(d => d.Mac == DemoData.DemoMac(0)).DeviceKey);
+        // A MAC written differently is the same device: the key normalises first.
+        Assert.Equal(first, DeviceKeys.For(_store, "aa:bb:cc:00:00:00"));
+        Assert.Equal(first, DeviceKeys.For(_store, "AA-BB-CC-00-00-00"));
+    }
+
+    [Fact]
+    public void A_device_key_differs_when_the_install_secret_differs()
+    {
+        // Two installs, two secrets, two keys for the same MAC. The key identifies a device
+        // within one install and nothing outside it.
+        Seed();
+        var keyOne = DeviceKeys.For(_store, DemoData.DemoMac(0));
+        var other = FreshStore();
+        using (other)
+        {
+            var keyTwo = DeviceKeys.For(other, DemoData.DemoMac(0));
+            Assert.NotEqual(keyOne, keyTwo);
+            // Each key is stable inside its own install.
+            Assert.Equal(keyTwo, DeviceKeys.For(other, DemoData.DemoMac(0)));
+        }
+        Assert.Equal(keyOne, DeviceKeys.For(_store, DemoData.DemoMac(0)));
+    }
+
+    [Fact]
+    public void The_secret_is_generated_once_and_stored_as_a_secret()
+    {
+        var secret = DeviceKeys.EnsureSecret(_store);
+        Assert.Equal(32, secret.Length);
+        // Stored, hex, and marked secret: the settings view never carries its value.
+        Assert.Equal(Convert.ToHexString(secret), _store.GetSetting(DeviceKeys.SecretKey));
+        Assert.DoesNotContain(DeviceKeys.SecretKey, SettingsStore.View(_store).Select(v => v.Key));
+        // Second call reads what is stored: no second secret.
+        Assert.Equal(secret, DeviceKeys.EnsureSecret(_store));
+        // A stored value that is not 32 bytes is a configuration error: refused, not rotated.
+        _store.SetSetting(DeviceKeys.SecretKey, "deadbeef");
+        Assert.Throws<InvalidOperationException>(() => DeviceKeys.EnsureSecret(_store));
+    }
+
+    [Fact]
+    public void A_key_is_not_a_plain_hash_of_the_mac()
+    {
+        // A plain hash of a MAC is brute-forceable: a MAC is 48 bits of public structure, so
+        // anybody could hash all of them and work backwards. The key is an HMAC keyed with the
+        // per-install secret - the same MAC under a different secret gives a different key, which
+        // is exactly what the test above shows, and the key is not the hash itself.
+        Seed();
+        var key = DeviceKeys.For(_store, DemoData.DemoMac(0));
+        var plainHash = Convert.ToHexString(SHA256.HashData(
+            Encoding.ASCII.GetBytes(DemoData.DemoMac(0))), 0, DeviceKeys.KeyLength / 2).ToLowerInvariant();
+        Assert.NotEqual(plainHash, key);
     }
 
     [Fact]
@@ -384,7 +474,12 @@ public class SitePublisherTests : IDisposable
         var last = _site.Received.Last(r => r.Kind == PushKinds.Addresses);
         var payload = JsonNode.Parse(last.Body)!["payload"]!.GetValue<string>();
         var devices = JsonNode.Parse(payload)!["devices"]!.AsArray();
-        Assert.Contains(devices!, d => d!["device_id"]!.GetValue<string>() == "AABBCC0000F0");
+        Assert.Contains(devices!, d => d!["mac"]!.GetValue<string>() == "AABBCC0000F0");
+        // The new row is keyed by the device_key, not the MAC: the MAC is in the row because the
+        // site stores it for the reveal endpoint, but the key is what ties the rows together.
+        var newRow = devices!.Single(d => d!["mac"]!.GetValue<string>() == "AABBCC0000F0");
+        Assert.Equal(DeviceKeys.For(_store, "AABBCC0000F0"), newRow!["device_key"]!.GetValue<string>());
+        Assert.Null(newRow!["device_id"]);
     }
 
     [Fact]
@@ -442,18 +537,36 @@ public class SitePublisherTests : IDisposable
         // The addresses kind is the one that carries them, and it carries exactly what it should.
         var addresses = PushPayloadJson.Write(publisher.BuildAddresses());
         Assert.Contains("192.168.50.", addresses);
-        Assert.Matches(new Regex(@"[0-9A-F]{12}", RegexOptions.IgnoreCase), addresses);
+        Assert.Matches(MacRegex, addresses);
 
         var lanIp = new Regex(@"192\.168\.50\.\d+");
-        var mac = new Regex(@"[0-9A-F]{12}", RegexOptions.IgnoreCase);
         var colonMac = new Regex(@"[0-9A-F]{2}:[0-9A-F]{2}:[0-9A-F]{2}:[0-9A-F]{2}:[0-9A-F]{2}:[0-9A-F]{2}",
             RegexOptions.IgnoreCase);
         foreach (var (kind, json) in new[] { (PushKinds.Snapshot, snapshot), (PushKinds.Rollup, rollup),
             (PushKinds.Events, events) })
         {
             Assert.False(lanIp.IsMatch(json), $"{kind} carried a LAN IP");
-            Assert.False(mac.IsMatch(json), $"{kind} carried a MAC");
+            // The boundary-aware pattern: a device_key is 16 hex digits, and a naive 12-hex
+            // pattern would match inside it - and a match inside a device_key is not a MAC.
+            Assert.False(MacRegex.IsMatch(json), $"{kind} carried a MAC");
             Assert.False(colonMac.IsMatch(json), $"{kind} carried a colon-separated MAC");
+            // And no key-shaped hex run either: the snapshot and rollup carry keys, but the
+            // events kind carries neither - check what each kind is allowed to carry.
+            if (kind == PushKinds.Events)
+                Assert.False(KeyRegex().IsMatch(json), $"{kind} carried a device_key");
+        }
+
+        // The snapshot and rollup carry the keys, and every key is the one the site would use to
+        // ask for that device's address: the key ties the device rows to the address rows.
+        foreach (var (kind, json) in new[] { (PushKinds.Snapshot, snapshot), (PushKinds.Rollup, rollup) })
+        {
+            var keys = KeyRegex().Matches(json).Select(m => m.Value).Distinct().ToList();
+            Assert.NotEmpty(keys);
+            // Every key in the payload is a key of this install: recompute it from the MAC the
+            // site's own address rows carry, and it matches.
+            var addressKeys = publisher.BuildAddresses().Devices.Select(d => d.DeviceKey).ToHashSet();
+            foreach (var key in keys)
+                Assert.Contains(key, addressKeys);
         }
     }
 

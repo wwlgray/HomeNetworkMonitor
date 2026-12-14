@@ -189,6 +189,14 @@ public sealed record SnapshotEvent
 /// address leaves the house, and it is not this channel.</summary>
 public sealed record PushDevice
 {
+    /// <summary>The device's opaque key: the first 16 hex characters of HMAC-SHA256 over the
+    /// canonical MAC, keyed with a per-install secret (see DeviceKeys in the service). It is what
+    /// the page sends the site's reveal endpoint with - the eye button - so the snapshot and
+    /// rollup rows can be keyed to an address without carrying one. It gives nothing away on its
+    /// own and changes with the install.</summary>
+    [JsonPropertyName("device_key")]
+    public required string DeviceKey { get; init; }
+
     [JsonPropertyName("name")]
     public string? Name { get; init; }
 
@@ -222,15 +230,17 @@ public sealed record AddressesPush
 }
 
 /// <summary>
-/// One device's addresses. <c>device_id</c> is the MAC in canonical form (upper-case hex, no
-/// separators): it is the inventory's key, and it is what the site's reveal endpoint looks a
-/// device up by. One entry per device - the IP it holds now, the one with the most recent
-/// sighting - and the site keeps one row per device_id.
+/// One device's addresses. <c>device_key</c> is the device's opaque per-install key (see
+/// <see cref="PushDevice.DeviceKey"/>): it is what the site's reveal endpoint looks a device up
+/// by, and it is what ties the address rows to the device rows on the site. The MAC rides along
+/// because the site stores it - the reveal endpoint hands it out on an administrator's click -
+/// but nothing the page reads by default ever carries it. One entry per device: the IP it holds
+/// now, the one with the most recent sighting.
 /// </summary>
 public sealed record PushAddress
 {
-    [JsonPropertyName("device_id")]
-    public required string DeviceId { get; init; }
+    [JsonPropertyName("device_key")]
+    public required string DeviceKey { get; init; }
 
     [JsonPropertyName("ip")]
     public required string Ip { get; init; }
