@@ -17,6 +17,7 @@ public static class SettingsStore
     public const string RouterUserKey = "router_user";
     public const string RouterPasswordKey = "router_password";
     public const string VerifyTlsKey = "verify_tls";
+    public const string RouterSnmpCommunityKey = "router_snmp_community";
     public const string TitleKey = "title";
 
     // Ingest. Flow listening is off by default: production runs the container on 5514 and the
@@ -50,6 +51,10 @@ public static class SettingsStore
             "Stored, but never shown again once saved.", DependsOn: "peplink"),
         new(VerifyTlsKey, "Check the router's certificate", SettingKind.Bool, "Router",
             "Leave off for the router's self-signed certificate.", DependsOn: "peplink"),
+        new(RouterSnmpCommunityKey, "SNMP community (read-only)", SettingKind.Secret, "Router",
+            "Turns on the per-WAN rates. The router's API gives none, so they come from its " +
+            "interface counters: enable SNMP v2c on the router, read-only, limited to this machine, " +
+            "and enter its community here. Blank keeps what is stored.", DependsOn: "peplink"),
         new(FlowListenKey, "Listen for NetFlow", SettingKind.Bool, "Ingest",
             "Accept NetFlow v5 datagrams on the port below. Off until the cutover.",
             Default: "0"),

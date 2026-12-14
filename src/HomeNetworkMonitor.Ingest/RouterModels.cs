@@ -52,6 +52,11 @@ public sealed class WanStatus
     public string? Ip { get; init; }
 
     public string? Type { get; init; }
+
+    /// <summary>The WAN port's MAC, as <c>status.wan.connection</c> reports it. Stays home: it is
+    /// how the interface counters are matched to the WAN, and nothing else.</summary>
+    public string? Mac { get; init; }
+
     public long? Uptime { get; set; }
     public bool? Enable { get; set; }
     public int? Priority { get; set; }

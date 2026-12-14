@@ -11,6 +11,9 @@
     <!-- The MaxMind DB file format reader. MIT licensed; only the .mmdb data files themselves
          carry the db-ip attribution (CC BY 4.0), which the UI and README must keep. -->
     <PackageReference Include="MaxMind.Db" Version="5.3.0" />
+    <!-- SNMP v2c, read-only: the per-WAN rates from the router's interface counters, and later
+         the radios' fallback. MIT licensed. -->
+    <PackageReference Include="Lextm.SharpSnmpLib" Version="12.5.9" />
   </ItemGroup>
 
   <ItemGroup>

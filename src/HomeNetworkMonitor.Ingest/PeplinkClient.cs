@@ -173,6 +173,7 @@ public sealed class PeplinkClient : IRouterBackendOwner
                 Led = GetString(w, "statusLed"),
                 Ip = GetString(w, "ip"),
                 Type = GetString(w, "type"),
+                Mac = GetString(w, "mac"),
                 Uptime = GetInt64(w, "uptime"),
                 Enable = GetBool(w, "enable"),
                 Priority = GetInt32(w, "priority"),

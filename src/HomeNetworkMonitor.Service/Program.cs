@@ -163,6 +163,7 @@ var routerPoller = new FakeRouterPoller(store, inventory);
 // The real router backend. Built from the settings; a settings change swaps it in. The poller
 // holds it from the next tick, so saving the settings page does not restart the service.
 IRouterBackendOwner? peplinkBackend = null;
+WanRateBackend? wanRates = null; // the per-WAN rate reader, when an SNMP community is set
 string peplinkSignature = "";
 void ApplyRouterSettings()
 {
@@ -170,11 +171,12 @@ void ApplyRouterSettings()
     var user = store.GetSetting(SettingsStore.RouterUserKey) ?? "";
     var password = store.GetSetting(SettingsStore.RouterPasswordKey) ?? "";
     var verifyTls = store.GetSetting(SettingsStore.VerifyTlsKey) == "1";
+    var snmpCommunity = store.GetSetting(SettingsStore.RouterSnmpCommunityKey) ?? "";
 
     if (store.GetSetting(SettingsStore.RouterKey) != PeplinkClient.BackendName)
     {
         // Not polling a Peplink: drop any backend already built, and say why the strip is idle.
-        if (peplinkBackend is not null) { peplinkBackend.Dispose(); peplinkBackend = null; }
+        if (peplinkBackend is not null) { peplinkBackend.Dispose(); peplinkBackend = null; wanRates = null; }
         if (peplinkSignature.Length > 0)
         {
             peplinkSignature = "";
@@ -185,13 +187,19 @@ void ApplyRouterSettings()
     }
     // The signature is what decides "did anything change". The password is part of it but is
     // never logged, compared or stored anywhere else - a changed password just rebuilds.
-    var signature = $"{address}|{user}|{password}|{verifyTls}";
+    var signature = $"{address}|{user}|{password}|{verifyTls}|{snmpCommunity}";
     if (signature == peplinkSignature) return;
     peplinkBackend?.Dispose();
-    peplinkBackend = new PeplinkClient(address, user, password, verifyTls);
+    IRouterBackendOwner backend = new PeplinkClient(address, user, password, verifyTls);
+    wanRates = null;
+    // Per-WAN rates: the router's API has none, so its interface counters are read over SNMP
+    // v2c - only when a community is set (and SNMP is on at the router, read-only).
+    if (snmpCommunity.Length > 0 && Uri.TryCreate(address, UriKind.Absolute, out var routerUri))
+        backend = wanRates = new WanRateBackend(backend, new SnmpWanCounters(routerUri.Host, snmpCommunity));
+    peplinkBackend = backend;
     peplinkSignature = signature;
     routerPoller.UseBackend(peplinkBackend);
-    Console.WriteLine($"Router backend: peplink, polling {address}.");
+    Console.WriteLine($"Router backend: peplink, polling {address}{(wanRates is null ? "" : ", per-WAN rates over SNMP")}.");
 }
 if (!demoMode) ApplyRouterSettings();
 
@@ -414,6 +422,13 @@ app.MapGet("/api/health", (Store store, SitePublisher publisher, FakeRouterPolle
             last_error = polls.LastError,
             last_error_at = polls.LastErrorAt,
             last_ok_at = polls.LastOkAt,
+            // The per-WAN rates (SNMP): off until a community is set; WANs it could not match to
+            // an interface, and the last error, so a setup problem shows here.
+            wan_rates = wanRates is null ? null : new
+            {
+                unmatched = wanRates.Status.Unmatched,
+                last_error = wanRates.Status.LastError,
+            },
         },
         // The website push (phase 3): whether it is on, and what it has and has not managed.
         // The error text never carries the URL's credentials or the key.

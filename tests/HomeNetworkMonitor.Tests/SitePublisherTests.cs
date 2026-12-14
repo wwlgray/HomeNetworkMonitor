@@ -222,6 +222,24 @@ public class SitePublisherTests : IDisposable
     }
 
     [Fact]
+    public void The_snapshot_carries_each_wans_rate_and_the_total_card_number()
+    {
+        // The site shows the same WAN cards as home: each WAN's own rate, and the Total card's
+        // number (the WAN sum when the router gives per-WAN rates, else the clients' speeds).
+        Seed();
+        using var publisher = Publisher();
+        var state = _poller.Last;
+        Assert.Contains(state.Wan, w => w.DownKbps > 0); // the demo fills per-WAN rates
+
+        var snapshot = publisher.BuildSnapshot(_demo.SeededAt);
+
+        Assert.Equal(state.Wan.Select(w => (w.Id, w.DownKbps, w.UpKbps)),
+                     snapshot.Router_.Wan.Select(w => (w.Id, w.DownKbps, w.UpKbps)));
+        Assert.Equal(state.WanDownKbps, snapshot.Router_.DownKbps);
+        Assert.Equal(state.WanUpKbps, snapshot.Router_.UpKbps);
+    }
+
+    [Fact]
     public void A_snapshot_carries_the_picture_and_never_a_LAN_address()
     {
         Seed();

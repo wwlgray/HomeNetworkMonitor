@@ -476,9 +476,13 @@ public sealed class SitePublisher : IDisposable
                     // The WAN's own address is public and already on the page; it is not a LAN
                     // address, so it crosses.
                     Ip = w.Ip,
+                    DownKbps = w.DownKbps,
+                    UpKbps = w.UpKbps,
                 })],
-                DownKbps = state.DownKbps,
-                UpKbps = state.UpKbps,
+                // The Total card's own number: the sum of the WAN rates when the router gives
+                // them, else the clients' live speeds - so the site and home show the same total.
+                DownKbps = state.WanDownKbps,
+                UpKbps = state.WanUpKbps,
             },
             Devices = SnapshotDeviceRows(since, state),
             Orgs = OrgRows(since),

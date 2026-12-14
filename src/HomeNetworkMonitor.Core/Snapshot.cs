@@ -130,4 +130,12 @@ public sealed record SnapshotWan
 
     [JsonPropertyName("ip")]
     public string? Ip { get; init; }
+
+    /// <summary>This WAN's live rate in kbps, from the router's interface counters. Zero when the
+    /// router gives no per-WAN rate; the page then shows a dash.</summary>
+    [JsonPropertyName("down_kbps")]
+    public double DownKbps { get; init; }
+
+    [JsonPropertyName("up_kbps")]
+    public double UpKbps { get; init; }
 }
