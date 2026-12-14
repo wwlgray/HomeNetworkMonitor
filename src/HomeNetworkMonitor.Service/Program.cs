@@ -93,7 +93,7 @@ Func<UdpFlowListener> BuildFlowListener = () =>
         {
             var (lan, remote, rport, up, down, packets) = classified.Value;
             ingest.Live.AddFlow(new FlowClassification(lan, remote, rport, record.Proto, up, down), when);
-            ingest.Live.AddRate(when, up + down);
+            ingest.Live.AddRateBoth(when, up, down);
         }
         return Task.CompletedTask;
     });
@@ -330,8 +330,11 @@ app.MapGet("/api/stats", (Store store, DeviceInventory inventory, LiveState live
     var payload = DashboardApi.Stats(store, inventory, live, poller,
         string.IsNullOrWhiteSpace(window) ? "24h" : window,
         string.IsNullOrWhiteSpace(lan) ? null : lan);
+    // The front end reads snake_case (live_down_bps, proto_name, first_seen), so the payload is
+    // serialised with an explicit snake_case policy - not the Web default's camelCase.
     return Results.Json(payload, new JsonSerializerOptions(JsonSerializerDefaults.Web)
     {
+        PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower,
         DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull,
     });
 }).RequireAuthorization();

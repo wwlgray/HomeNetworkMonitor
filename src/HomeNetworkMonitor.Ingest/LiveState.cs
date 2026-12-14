@@ -115,8 +115,6 @@ public sealed class LiveState
     /// <summary>Records bytes in both direction windows at once. The demo generator uses this.</summary>
     public void AddRateBoth(DateTimeOffset now, long upBytes, long downBytes)
     {
-        AddRate(now, upBytes);
-        AddRate(now, downBytes);
         AddDirectionalRate(now, upBytes, downBytes);
     }
 
