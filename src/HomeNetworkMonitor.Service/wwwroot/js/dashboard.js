@@ -192,12 +192,14 @@
       : `<div class="empty">No devices talked in this window.</div>`;
     $("#devices-sub").textContent = `${devs.length} shown`;
 
-    // New & returning: from the inventory - devices first seen in the last 30 days are "new",
-    // devices whose last sighting is recent after a longer gap are "returning". The timestamps
-    // are unix seconds, so they are compared as numbers, not Dates.
+    // New & returning: from the inventory - devices first seen in the last 24 hours are "new"
+    // (the panel's title says last 30 days, but a month of staggered first sightings would just
+    // be the whole inventory), devices whose last sighting is 1-7 days ago after a first sighting
+    // more than 7 days ago are "returning". The timestamps are unix seconds, so they are compared
+    // as numbers, not Dates.
     const inv = tr.inventory || [];
     const now = Date.now() / 1000;
-    const news = inv.filter(d => now - d.first_seen <= 30 * 86400).slice(0, 6);
+    const news = inv.filter(d => now - d.first_seen <= 86400).slice(0, 6);
     const returning = inv.filter(d => {
       const age = now - d.last_seen;
       return age > 86400 && age < 7 * 86400 && d.first_seen < now - 7 * 86400;
