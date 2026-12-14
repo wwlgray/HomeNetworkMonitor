@@ -13,7 +13,7 @@
   const clock = ts => new Date(ts * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
   const dayClock = ts => new Date(ts * 1000).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
   const place = e => [e.city, e.country].filter(Boolean).join(", ") || "Unknown";
-  const flag = cc => cc ? `<img class="flag" src="/flags/${esc(cc.toLowerCase())}.svg" alt="${esc(cc)}" width="18" height="13" onerror="this.replaceWith(document.createTextNode('${esc(cc)} '))">` : `<span class="flag">·</span>`;
+  const flag = cc => cc ? `<img class="flag" src="/flags/${esc(cc.toLowerCase())}.svg" alt="${esc(cc)}" width="18" height="13" onerror="this.replaceWith(document.createTextNode('${esc(cc)} '))">` : "";
   const shortOrg = o => (o || "").replace(/,? (Inc|LLC|Ltd|Limited|Corporation|Corp|PBC|B\.V|S\.A|GmbH|PTE\. LTD|Pte Ltd)\.?$/i, "").slice(0, 26);
 
   const S = {
@@ -25,6 +25,10 @@
   };
 
   // ------------------------------------------------------------------ data
+  // The payload is serialised snake_case (live_down_bps, proto_name, first_seen); the panels read
+  // it through these adapters so a timestamp is a Date and a missing flag is never a stray dot.
+  const secs = ts => (ts == null ? null : new Date(ts * 1000));
+
   async function fetchStats() {
     try {
       const r = await fetch(`/api/stats?window=${S.window}${S.lan ? `&lan=${encodeURIComponent(S.lan)}` : ""}`);
@@ -189,7 +193,8 @@
     $("#devices-sub").textContent = `${devs.length} shown`;
 
     // New & returning: from the inventory - devices first seen in the last 30 days are "new",
-    // devices whose last sighting is recent after a longer gap are "returning".
+    // devices whose last sighting is recent after a longer gap are "returning". The timestamps
+    // are unix seconds, so they are compared as numbers, not Dates.
     const inv = tr.inventory || [];
     const now = Date.now() / 1000;
     const news = inv.filter(d => now - d.first_seen <= 30 * 86400).slice(0, 6);
@@ -249,7 +254,19 @@
       });
       S.mapReady = true;
       renderMap(S.stats);
-    } catch { /* the map is a panel; the rest of the page works without it */ }
+    } catch (err) {
+      // The map is a panel; the rest of the page works without it. Say why, though - a silent
+      // empty box is worse than a message.
+      console.error("map failed to start", err);
+      const wrap = $("#map-wrap");
+      if (wrap && !wrap.querySelector(".map-error")) {
+        const note = document.createElement("div");
+        note.className = "map-error empty";
+        note.style.cssText = "position:absolute;inset:0;display:flex;align-items:center;justify-content:center";
+        note.textContent = "The map could not start. " + (err && err.message ? err.message : "");
+        wrap.appendChild(note);
+      }
+    }
   }
 
   function renderMap(tr) {
@@ -291,7 +308,7 @@
       <td>${esc(d.vendor || "")}</td>
       <td><span class="dot ${d.online ? "ok" : "bad"}"></span>${d.online ? "online" : "offline"}</td>
       <td>${dayClock(d.first_seen)}</td>
-      <td>${ago(d.last_seen)}</td>
+      <td>${d.last_seen ? ago(d.last_seen) : "never"}</td>
     </tr>`).join("");
     $("#inv-table tbody").innerHTML = rows || `<tr><td colspan="5" class="empty">No devices yet.</td></tr>`;
   }

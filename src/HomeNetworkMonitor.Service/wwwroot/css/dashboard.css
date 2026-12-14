@@ -108,6 +108,7 @@ main{max-width:1240px;margin:0 auto;padding:18px 22px 60px;display:flex;flex-dir
 
 /* ---- map ---- */
 .map-panel .map-wrap{position:relative;height:380px;border-radius:10px;overflow:hidden;background:#0a0d18;cursor:grab}
+#worldmap{width:100%;height:100%;display:block}
 .map-wrap.grabbing{cursor:grabbing}
 .map-ctl{display:flex;gap:6px}
 .map-ctl button{background:var(--panel2);border:1px solid var(--line);color:var(--muted);font:inherit;font-size:11px;
