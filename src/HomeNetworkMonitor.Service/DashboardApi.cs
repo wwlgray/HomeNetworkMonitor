@@ -141,7 +141,7 @@ public static class DashboardApi
 
         var countries = store.Query("SELECT r.cc, MAX(r.country) country, SUM(up) up, SUM(down) down, COUNT(DISTINCT x.remote) remotes " +
             "FROM " + TrafficSource + " LEFT JOIN remotes r ON r.ip = x.remote" + Where(lan, "r.cc IS NOT NULL") +
-            " GROUP BY r.cc ORDER BY SUM(up) + SUM(down) DESC LIMIT 40", r =>
+            " GROUP BY r.cc ORDER BY SUM(up) + SUM(down) DESC LIMIT 250", r =>
             {
                 var rows = new List<CountryStat>();
                 while (r.Read())

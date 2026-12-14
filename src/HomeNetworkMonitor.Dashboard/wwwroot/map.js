@@ -181,8 +181,8 @@
     M.layer.arcs.forEach(a => Object.assign(a, makeArc(a.from, a.to)));
     // packet particles: more and faster where more data flows
     M.particles = [];
-    for (const a of M.layer.arcs.slice(0, 60)) {
-      const n = 1 + Math.round(a.w * 4);
+    for (const a of M.layer.arcs.slice(0, 120)) {
+      const n = 1 + Math.round(a.w * 3);
       for (let i = 0; i < n; i++) M.particles.push({ arc: a, t: Math.random(), v: 0.08 + 0.22 * a.w + Math.random() * 0.05, cls: a.cls });
     }
     pktNodes = gParticles.selectAll("circle").data(M.particles).join("circle")
@@ -211,7 +211,7 @@
 
   function positionStatic() {
     const L = M.layer, s = markScale();
-    gStatic.selectAll("path").data(L.arcs.slice(0, 90)).join("path")
+    gStatic.selectAll("path").data(L.arcs).join("path")
       .attr("class", a => "arc static " + (a.cls || ""))
       .attr("d", a => arcD(a))
       .style("stroke-opacity", a => 0.1 + 0.45 * Math.sqrt(a.w))

@@ -316,7 +316,8 @@
         tip: `${flag(p.cc)}<b>${esc(place(p))}</b><br><span style="color:var(--muted)">${esc(p.orgs.join(", "))}</span><br>
               <span style="color:var(--accent)">↓ ${bytes(p.down)}</span> · <span style="color:var(--accent2)">↑ ${bytes(p.up)}</span> · ${p.remotes} host${p.remotes === 1 ? "" : "s"}`,
       })),
-      arcs: h ? pts.slice(0, 90).map(p => ({ from: h, to: [p.lon, p.lat], w: Math.sqrt((p.up + p.down) / max), cls: "" })) : [],
+      // Every destination gets its arc (the server sends at most 300), heaviest first.
+      arcs: h ? pts.slice(0, 300).map(p => ({ from: h, to: [p.lon, p.lat], w: Math.sqrt((p.up + p.down) / max), cls: "" })) : [],
       labels: pts.slice(0, 6).map(p => ({ lon: p.lon, lat: p.lat, key: p.lat + "," + p.lon, text: shortOrg(p.orgs[0]) || p.city || "", sub: `${p.city || p.country || ""} · ${bytes(p.up + p.down)}` })),
     });
   }
