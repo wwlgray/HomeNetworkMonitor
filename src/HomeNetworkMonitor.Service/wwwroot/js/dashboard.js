@@ -1,0 +1,354 @@
+/* Home Network Monitor dashboard. The page is a shell: every panel is filled from /api/stats.
+   The map engine (map.js) is unchanged from the threat-map front end - it just reads its assets
+   from /vendor and /flags now. The stats payload carries NO IPs and NO MACs: devices are keyed
+   by name, remote hosts by company and country. The eye button is the only way either address
+   leaves the service - it calls /api/devices/ips (admin only) on demand. */
+(() => {
+  const $ = (s, r = document) => r.querySelector(s);
+  const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  const fmt = d3.format(",");
+  const bytes = b => { b = +b || 0; const u = ["B", "KB", "MB", "GB", "TB"]; let i = 0; while (b >= 1000 && i < u.length - 1) { b /= 1000; i++; } return `${b >= 100 || i === 0 ? Math.round(b) : b.toFixed(1)} ${u[i]}`; };
+  const bps = v => { v = +v || 0; const u = ["bps", "Kbps", "Mbps", "Gbps"]; let i = 0; while (v >= 1000 && i < u.length - 1) { v /= 1000; i++; } return `${v >= 100 || i === 0 ? Math.round(v) : v.toFixed(1)} ${u[i]}`; };
+  const ago = ts => { if (!ts) return ""; const s = Date.now() / 1000 - ts; if (s < 60) return `${Math.max(0, s | 0)}s ago`; if (s < 3600) return `${(s / 60) | 0}m ago`; if (s < 86400) return `${(s / 3600) | 0}h ago`; return `${(s / 86400) | 0}d ago`; };
+  const clock = ts => new Date(ts * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  const dayClock = ts => new Date(ts * 1000).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+  const place = e => [e.city, e.country].filter(Boolean).join(", ") || "Unknown";
+  const flag = cc => cc ? `<img class="flag" src="/flags/${esc(cc.toLowerCase())}.svg" alt="${esc(cc)}" width="18" height="13" onerror="this.replaceWith(document.createTextNode('${esc(cc)} '))">` : `<span class="flag">·</span>`;
+  const shortOrg = o => (o || "").replace(/,? (Inc|LLC|Ltd|Limited|Corporation|Corp|PBC|B\.V|S\.A|GmbH|PTE\. LTD|Pte Ltd)\.?$/i, "").slice(0, 26);
+
+  const S = {
+    stats: null, window: "24h", lan: null,
+    mapReady: false, home: { lat: 28.3, lon: -81.6 },
+    scrub: 1, // 1 = now, 0 = start of the window
+    rateHistory: [], // per-fetch (down, up) samples for the WAN sparkline
+    lastFetch: 0,
+  };
+
+  // ------------------------------------------------------------------ data
+  async function fetchStats() {
+    try {
+      const r = await fetch(`/api/stats?window=${S.window}${S.lan ? `&lan=${encodeURIComponent(S.lan)}` : ""}`);
+      if (!r.ok) return;
+      S.stats = await r.json();
+      S.lastFetch = Date.now();
+      render();
+    } catch { /* the next tick tries again */ }
+  }
+
+  function render() {
+    const tr = S.stats; if (!tr) return;
+    renderWan(tr);
+    renderKpis(tr);
+    renderChart(tr);
+    renderBars(tr);
+    renderMap(tr);
+    renderDevices();
+  }
+
+  // ------------------------------------------------------------------ WAN strip
+  function renderWan(tr) {
+    const rt = tr.router;
+    // The total card: the live per-direction rate from the flow window, plus a sparkline of
+    // the last few samples so the eye can see it move.
+    $("#wan-total-down").textContent = bps(tr.live_down_bps);
+    $("#wan-total-up").textContent = bps(tr.live_up_bps);
+    S.rateHistory.push([tr.live_down_bps, tr.live_up_bps]);
+    if (S.rateHistory.length > 120) S.rateHistory.shift();
+    drawSpark();
+
+    // Per-WAN cards: the router's own status. The live split per WAN is not available (the
+    // router reports per-client speeds), so the active WAN shows the client sum as a hint.
+    const active = (rt.wan || []).find(w => w.led === "green");
+    for (const w of rt.wan || []) {
+      const card = $(`#wan-${w.id}`);
+      if (!card) continue;
+      $(`#wan-${w.id}-name`).textContent = w.name || `WAN ${w.id}`;
+      const led = $(`#wan-${w.id}-led`);
+      led.className = "led " + (w.led === "green" ? "green" : w.led === "yellow" || w.led === "amber" ? "amber" : w.led === "red" ? "red" : "");
+      $(`#wan-${w.id}-meta`).textContent = [w.status, w.type, w.uptime ? `up ${fmt(Math.round(w.uptime / 3600))}h` : null].filter(Boolean).join(" · ");
+      if (w === active) {
+        $(`#wan-${w.id}-down`).textContent = bps(rt.down_kbps * 1000);
+        $(`#wan-${w.id}-up`).textContent = bps(rt.up_kbps * 1000);
+      } else {
+        $(`#wan-${w.id}-down`).textContent = "—";
+        $(`#wan-${w.id}-up`).textContent = "—";
+      }
+    }
+
+    // Devices online: the router's client list. Names only - the payload has no IPs or MACs.
+    const clients = rt.clients || [];
+    $("#dev-online").textContent = `${clients.length}`;
+    const wired = clients.filter(c => c.type === "ethernet").length;
+    $("#dev-online-sub").textContent = `${wired} wired · ${clients.length - wired} wireless`;
+    const dot = $("#live-dot");
+    dot.className = "live-dot" + (rt.ok ? "" : " stale");
+    dot.title = rt.ok ? `last poll ${ago(rt.updated)}` : rt.error || "no router";
+  }
+
+  function drawSpark() {
+    const svg = d3.select("#wan-spark");
+    if (S.rateHistory.length < 2) { svg.selectAll("*").remove(); return; }
+    const W = 200, H = 34, n = S.rateHistory.length;
+    const x = d3.scaleLinear().domain([0, n - 1]).range([0, W]);
+    const y = d3.scaleLinear().domain([0, d3.max(S.rateHistory, d => Math.max(d[0], d[1])) || 1]).range([H - 2, 2]);
+    const area = d3.area().x((d, i) => x(i)).y0(H).y1(d => y(d[0])).curve(d3.curveCatmullRom);
+    const line = d3.line().x((d, i) => x(i)).y(d => y(d[0])).curve(d3.curveCatmullRom);
+    svg.selectAll("path.a").data([S.rateHistory]).join("path").attr("class", "a").attr("d", area).attr("fill", "#38d9c822");
+    svg.selectAll("path.l").data([S.rateHistory]).join("path").attr("class", "l").attr("d", line).attr("fill", "none").attr("stroke", "#38d9c8").attr("stroke-width", 1.5);
+  }
+
+  // ------------------------------------------------------------------ KPIs
+  function renderKpis(tr) {
+    const t = tr.totals;
+    $("#kpi-down").textContent = bytes(t.down);
+    $("#kpi-up").textContent = bytes(t.up);
+    $("#kpi-flows").textContent = fmt(t.flows);
+    $("#kpi-devices").textContent = fmt(t.devices);
+    $("#kpi-remotes").textContent = fmt(t.remotes);
+    const buckets = Math.max(1, tr.timeline.length);
+    const sub = `${tr.window} · ${tr.bucket >= 3600 ? Math.round(tr.bucket / 3600) + "h buckets" : tr.bucket >= 60 ? Math.round(tr.bucket / 60) + "m buckets" : tr.bucket + "s buckets"}`;
+    $("#kpi-down-sub").textContent = sub;
+    $("#kpi-up-sub").textContent = `avg ${bytes(t.up / buckets)} / bucket`;
+    $("#kpi-flows-sub").textContent = `${fmt(Math.round(t.flows / buckets))} / bucket`;
+    $("#kpi-devices-sub").textContent = tr.lan ? `filtered to ${tr.lan_name || tr.lan}` : "talking in this window";
+    $("#kpi-remotes-sub").textContent = "distinct public hosts";
+  }
+
+  // ------------------------------------------------------------------ timeline chart
+  function renderChart(tr) {
+    const pts = tr.timeline || [];
+    const wrap = $(".chart-wrap");
+    const W = Math.max(320, wrap.clientWidth), H = 220;
+    const svg = d3.select("#chart").attr("viewBox", `0 0 ${W} ${H}`);
+    svg.selectAll("*").remove();
+    if (pts.length === 0) {
+      svg.append("text").attr("x", W / 2).attr("y", H / 2).attr("text-anchor", "middle")
+        .attr("fill", "#8b93ab").attr("font-size", 12).text("No traffic in this window");
+      return;
+    }
+    const x = d3.scaleLinear().domain([pts[0].t, pts[pts.length - 1].t + tr.bucket]).range([0, W]);
+    const y = d3.scaleLinear().domain([0, d3.max(pts, p => Math.max(p.up, p.down)) || 1]).nice().range([H - 18, 6]);
+    const xAxis = d3.axisBottom(x).ticks(6).tickFormat(v => tr.window_s > 172800 ? dayClock(v) : clock(v));
+    const yAxis = d3.axisLeft(y).ticks(4).tickFormat(bytes);
+    svg.append("g").attr("transform", `translate(0,${H - 18})`).call(xAxis).call(g => g.selectAll("text").attr("fill", "#8b93ab").attr("font-size", 10))
+      .call(g => g.selectAll("line").attr("stroke", "#252b40")).call(g => g.select(".domain").attr("stroke", "#252b40"));
+    svg.append("g").attr("transform", "translate(46,0)").call(yAxis).call(g => g.selectAll("text").attr("fill", "#8b93ab").attr("font-size", 10))
+      .call(g => g.selectAll("line").attr("stroke", "#252b40")).call(g => g.select(".domain").attr("stroke", "#252b40"));
+    const inner = svg.append("g").attr("transform", "translate(46,0)");
+    inner.append("g").selectAll("line").data(y.ticks(4)).join("line")
+      .attr("x1", 0).attr("x2", W - 46).attr("y1", y).attr("y2", y).attr("stroke", "#1a1f30");
+
+    // Scrub: the chart shows the whole window, and the scrubber selects a sub-window of it.
+    // At 1 (now) everything is shown; dragging left narrows to the most recent slice.
+    const startT = pts[0].t, endT = pts[pts.length - 1].t + tr.bucket;
+    const span = endT - startT;
+    const from = startT + span * (1 - S.scrub);
+    const shown = pts.filter(p => p.t >= from);
+
+    const area = d3.area().x(p => x(p.t)).y0(H - 18).y1(p => y(p.down)).curve(d3.curveMonotoneX);
+    const line = d3.line().x(p => x(p.t)).y(p => y(p.down)).curve(d3.curveMonotoneX);
+    const areaU = d3.area().x(p => x(p.t)).y0(H - 18).y1(p => y(p.up)).curve(d3.curveMonotoneX);
+    const lineU = d3.line().x(p => x(p.t)).y(p => y(p.up)).curve(d3.curveMonotoneX);
+    inner.append("path").datum(shown).attr("d", area).attr("fill", "#38d9c822");
+    inner.append("path").datum(shown).attr("d", areaU).attr("fill", "#e0679f1e");
+    inner.append("path").datum(shown).attr("d", line).attr("fill", "none").attr("stroke", "#38d9c8").attr("stroke-width", 1.6);
+    inner.append("path").datum(shown).attr("d", lineU).attr("fill", "none").attr("stroke", "#e0679f").attr("stroke-width", 1.6);
+
+    // Hover tooltip: nearest bucket.
+    const tip = $("#chart-tip");
+    svg.on("mousemove", ev => {
+      const [mx] = d3.pointer(ev, svg.node());
+      const t = x.invert(mx - 46);
+      let best = null, bestD = Infinity;
+      for (const p of shown) { const d = Math.abs(p.t - t); if (d < bestD) { bestD = d; best = p; } }
+      if (!best) { tip.hidden = true; return; }
+      tip.hidden = false;
+      tip.innerHTML = `<b>${dayClock(best.t)}</b><br><span style="color:#38d9c8">↓ ${bytes(best.down)}</span> · <span style="color:#e0679f">↑ ${bytes(best.up)}</span>`;
+      const box = wrap.getBoundingClientRect();
+      tip.style.left = Math.min(box.width - 150, Math.max(0, mx - 60)) + "px";
+      tip.style.top = "8px";
+    }).on("mouseleave", () => { tip.hidden = true; });
+  }
+
+  // ------------------------------------------------------------------ bars
+  function barRow(label, value, max, cls, sub) {
+    const pct = max > 0 ? Math.max(2, (value / max) * 100) : 2;
+    return `<div class="bar"><div class="lbl"><span class="nm">${label}</span><span class="vl">${value}</span></div>
+      <div class="track"><div class="fill ${cls}" style="width:${pct}%"></div></div>
+      ${sub ? `<div class="sub">${sub}</div>` : ""}</div>`;
+  }
+
+  function renderBars(tr) {
+    // Top talkers: devices by total, keyed by name (the payload has no IPs).
+    const devs = (tr.devices || []).slice(0, 12);
+    const devMax = d3.max(devs, d => d.up + d.down) || 1;
+    $("#dev-bars").innerHTML = devs.length
+      ? devs.map(d => barRow(esc(d.name || "Unknown device"), bytes(d.up + d.down), devMax, "",
+          `${fmt(d.flows)} flows · ${d.remotes} host${d.remotes === 1 ? "" : "s"}`)).join("")
+      : `<div class="empty">No devices talked in this window.</div>`;
+    $("#devices-sub").textContent = `${devs.length} shown`;
+
+    // New & returning: from the inventory - devices first seen in the last 30 days are "new",
+    // devices whose last sighting is recent after a longer gap are "returning".
+    const inv = tr.inventory || [];
+    const now = Date.now() / 1000;
+    const news = inv.filter(d => now - d.first_seen <= 30 * 86400).slice(0, 6);
+    const returning = inv.filter(d => {
+      const age = now - d.last_seen;
+      return age > 86400 && age < 7 * 86400 && d.first_seen < now - 7 * 86400;
+    }).slice(0, 6);
+    let html = "";
+    for (const d of news) html += barRow(esc(d.name || "Unknown device"), "new", 1, "green", `first seen ${ago(d.first_seen)}`);
+    for (const d of returning) html += barRow(esc(d.name || "Unknown device"), "returning", 1, "amber", `last seen ${ago(d.last_seen)}`);
+    $("#new-bars").innerHTML = html || `<div class="empty">Nothing new in the last 30 days.</div>`;
+
+    // Companies
+    const orgs = (tr.orgs || []).slice(0, 10);
+    const orgMax = d3.max(orgs, o => o.up + o.down) || 1;
+    $("#org-bars").innerHTML = orgs.length
+      ? orgs.map(o => barRow(flag(o.cc) + esc(shortOrg(o.org) || "Unknown"), bytes(o.up + o.down), orgMax, "",
+          o.asn ? `AS${fmt(o.asn)}${o.ncc > 1 ? ` · ${o.ncc} countries` : ""}` : null)).join("")
+      : `<div class="empty">No data.</div>`;
+    $("#orgs-sub").textContent = `${orgs.length} shown`;
+
+    // Countries
+    const countries = (tr.countries || []).slice(0, 10);
+    const cMax = d3.max(countries, c => c.up + c.down) || 1;
+    $("#country-bars").innerHTML = countries.length
+      ? countries.map(c => barRow(flag(c.cc) + esc(c.country || c.cc), bytes(c.up + c.down), cMax, "magenta",
+          `${c.remotes} host${c.remotes === 1 ? "" : "s"}`)).join("")
+      : `<div class="empty">No geolocated traffic.</div>`;
+    $("#countries-sub").textContent = `${countries.length} shown`;
+
+    // Services
+    const svcs = (tr.services || []).slice(0, 10);
+    const sMax = d3.max(svcs, s => s.up + s.down) || 1;
+    $("#service-bars").innerHTML = svcs.length
+      ? svcs.map(s => barRow(esc(s.service || `${s.proto_name}/${s.rport || "*"}`), bytes(s.up + s.down), sMax, "amber",
+          `${s.proto_name}${s.rport ? "/" + s.rport : ""} · ${s.devices} device${s.devices === 1 ? "" : "s"}`)).join("")
+      : `<div class="empty">No data.</div>`;
+    $("#services-sub").textContent = `${svcs.length} shown`;
+
+    // Top remote hosts: company and country only - the payload has no IPs.
+    const remotes = (tr.remotes || []).slice(0, 10);
+    const rMax = d3.max(remotes, r => r.up + r.down) || 1;
+    $("#remote-bars").innerHTML = remotes.length
+      ? remotes.map(r => barRow(flag(r.cc) + esc(r.org || r.city || r.country || "Unknown host"), bytes(r.up + r.down), rMax, "",
+          [place(r), r.ports.length ? r.ports.slice(0, 4).join(", ") : null].filter(Boolean).join(" · "))).join("")
+      : `<div class="empty">No data.</div>`;
+    $("#remotes-sub").textContent = `${remotes.length} shown`;
+  }
+
+  // ------------------------------------------------------------------ map
+  async function initMap() {
+    try {
+      await TMMap.init("#worldmap", "#map-wrap", {
+        onPointHover: (ev, p) => mapTip(ev, p),
+        onPointLeave: () => { $("#map-tip").hidden = true; },
+        onPointClick: p => TMMap.flyTo(p.lon, p.lat),
+      });
+      S.mapReady = true;
+      renderMap(S.stats);
+    } catch { /* the map is a panel; the rest of the page works without it */ }
+  }
+
+  function renderMap(tr) {
+    if (!S.mapReady || !tr) return;
+    TMMap.setHome(S.home);
+    const h = [S.home.lon, S.home.lat];
+    const by = {}; for (const c of tr.countries || []) by[c.cc] = c.up + c.down;
+    const pts = (tr.points || []).filter(p => p.lat != null);
+    const max = d3.max(pts, p => p.up + p.down) || 1;
+    const r = d3.scaleSqrt().domain([0, max]).range([2, 10]);
+    TMMap.setLayer({
+      shade: { by, from: "#1d3a6e", to: "#38d9c8", cls: "" },
+      points: pts.map(p => ({
+        lon: p.lon, lat: p.lat, r: r(p.up + p.down), cls: "dst", key: p.lat + "," + p.lon, color: "cyan",
+        tip: `${flag(p.cc)}<b>${esc(place(p))}</b><br><span style="color:#8b93ab">${esc(p.orgs.join(", "))}</span><br>
+              <span style="color:#38d9c8">↓ ${bytes(p.down)}</span> · <span style="color:#e0679f">↑ ${bytes(p.up)}</span> · ${p.remotes} host${p.remotes === 1 ? "" : "s"}`,
+      })),
+      arcs: h ? pts.slice(0, 90).map(p => ({ from: h, to: [p.lon, p.lat], w: Math.sqrt((p.up + p.down) / max), cls: "" })) : [],
+      labels: pts.slice(0, 6).map(p => ({ lon: p.lon, lat: p.lat, key: p.lat + "," + p.lon, text: shortOrg(p.orgs[0]) || p.city || "", sub: `${p.city || p.country || ""} · ${bytes(p.up + p.down)}` })),
+    });
+  }
+
+  function mapTip(ev, p) {
+    const tip = $("#map-tip"), box = $("#map-wrap").getBoundingClientRect();
+    tip.hidden = false;
+    tip.innerHTML = p.tip || "";
+    tip.style.left = Math.min(box.width - 180, Math.max(0, ev.clientX - box.left + 14)) + "px";
+    tip.style.top = Math.max(0, ev.clientY - box.top - 10) + "px";
+  }
+
+  // ------------------------------------------------------------------ devices tab
+  function renderDevices() {
+    // The devices table is filled from the stats payload's inventory (names, vendors, online
+    // state, first/last seen - no IPs or MACs). The eye button is the only way to see those.
+    const inv = S.stats?.inventory || [];
+    $("#inv-sub").textContent = `${inv.length} devices`;
+    const rows = inv.map(d => `<tr>
+      <td>${esc(d.name || "Unknown device")}</td>
+      <td>${esc(d.vendor || "")}</td>
+      <td><span class="dot ${d.online ? "ok" : "bad"}"></span>${d.online ? "online" : "offline"}</td>
+      <td>${dayClock(d.first_seen)}</td>
+      <td>${ago(d.last_seen)}</td>
+    </tr>`).join("");
+    $("#inv-table tbody").innerHTML = rows || `<tr><td colspan="5" class="empty">No devices yet.</td></tr>`;
+  }
+
+  // ------------------------------------------------------------------ IP/MAC panel (admin only)
+  async function showIps() {
+    const panel = $("#ip-panel"), btn = $("#btn-ips");
+    if (!panel.hidden) { panel.hidden = true; btn.classList.remove("on"); return; }
+    panel.hidden = false; btn.classList.add("on");
+    const list = $("#ip-list");
+    list.innerHTML = `<div class="empty">Loading…</div>`;
+    try {
+      const r = await fetch("/api/devices/ips");
+      if (!r.ok) { list.innerHTML = `<div class="empty">Not allowed (${r.status}).</div>`; return; }
+      const devices = await r.json();
+      list.innerHTML = devices.map(d => `<div class="ip-device">
+        <div class="nm">${esc(d.name || d.mac)}${d.online ? " · online" : ""}</div>
+        <div class="mac">${esc(d.mac)}${d.vendor ? " · " + esc(d.vendor) : ""}</div>
+        <div class="ips">${d.ips.map(ip => `<span>${esc(ip.ip)}</span>`).join("") || "<span>no IPs yet</span>"}</div>
+      </div>`).join("") || `<div class="empty">No devices yet.</div>`;
+    } catch { list.innerHTML = `<div class="empty">Could not load.</div>`; }
+  }
+
+  // ------------------------------------------------------------------ tabs + controls
+  function setTab(name) {
+    for (const t of document.querySelectorAll(".tab")) t.classList.toggle("on", t.dataset.tab === name);
+    $("#view-activity").hidden = name !== "activity";
+    $("#view-devices").hidden = name !== "devices";
+    $("#view-settings").hidden = name !== "settings";
+    if (name === "devices") renderDevices();
+  }
+
+  document.querySelectorAll(".tab").forEach(t => t.addEventListener("click", () => setTab(t.dataset.tab)));
+  document.querySelectorAll("#windows button").forEach(b => b.addEventListener("click", () => {
+    document.querySelectorAll("#windows button").forEach(x => x.classList.toggle("on", x === b));
+    S.window = b.dataset.w;
+    fetchStats();
+  }));
+  $("#scrub").addEventListener("input", e => { S.scrub = +e.target.value / 100; if (S.stats) renderChart(S.stats); });
+  $("#btn-ips").addEventListener("click", showIps);
+  $("#ip-close").addEventListener("click", () => { $("#ip-panel").hidden = true; $("#btn-ips").classList.remove("on"); });
+  $("#map-flat").addEventListener("click", () => { TMMap.setView("flat"); setMapButtons("flat"); });
+  $("#map-globe").addEventListener("click", () => { TMMap.setView("globe"); setMapButtons("globe"); });
+  $("#map-in").addEventListener("click", () => TMMap.zoomBy(1.6));
+  $("#map-out").addEventListener("click", () => TMMap.zoomBy(1 / 1.6));
+  $("#map-reset").addEventListener("click", () => TMMap.reset());
+  function setMapButtons(view) {
+    $("#map-flat").classList.toggle("on", view === "flat");
+    $("#map-globe").classList.toggle("on", view === "globe");
+    $("#map-hint").textContent = view === "globe"
+      ? "drag to spin · scroll to zoom · click a dot to fly there"
+      : "scroll to zoom · drag to pan · click a dot to fly there";
+  }
+
+  // ------------------------------------------------------------------ boot
+  window.addEventListener("resize", () => { if (S.stats) { renderChart(S.stats); if (S.mapReady) TMMap.reset(); } });
+  fetchStats();
+  initMap();
+  setInterval(fetchStats, 5000);
+})();

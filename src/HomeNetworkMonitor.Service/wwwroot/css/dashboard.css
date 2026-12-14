@@ -1,0 +1,174 @@
+/* Home Network Monitor dashboard - the new look. Warm dark palette, rounded panels, no
+   sidebar. The map engine's own classes are restyled here (its SVG markup is unchanged). */
+:root{
+  --bg:#0b0e17; --panel:#141826; --panel2:#1a1f30; --line:#252b40; --line2:#303852;
+  --txt:#e8eaf2; --muted:#8b93ab; --cyan:#38d9c8; --magenta:#e0679f; --amber:#f0b45c;
+  --green:#5fd08a; --red:#e05c6e; --land:#232a44; --land2:#2c3554;
+  --mono: ui-monospace, "Cascadia Code", Consolas, monospace;
+  --sans: "Segoe UI", system-ui, -apple-system, Roboto, sans-serif;
+}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+html,body{margin:0}
+body{background:var(--bg);color:var(--txt);font:14px/1.5 var(--sans);min-height:100vh}
+a{color:var(--cyan)}
+h2{font-size:13px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);margin:0}
+
+/* ---- header ---- */
+.top{display:flex;align-items:center;gap:20px;padding:14px 22px;border-bottom:1px solid var(--line);
+  background:linear-gradient(180deg,#121624,#0d1019);position:sticky;top:0;z-index:20}
+.brand{display:flex;align-items:center;gap:12px}
+.brand-dot{width:10px;height:10px;border-radius:50%;background:var(--cyan);box-shadow:0 0 10px var(--cyan);animation:pulse 2s infinite}
+.brand-name{font-weight:700;letter-spacing:.14em;font-size:14px}
+.brand-sub{font-size:10px;color:var(--muted);letter-spacing:.18em;text-transform:uppercase}
+.tabs{display:flex;gap:4px;margin-left:8px}
+.tab{background:none;border:1px solid transparent;color:var(--muted);font:inherit;font-size:13px;
+  padding:6px 14px;border-radius:8px;cursor:pointer}
+.tab:hover{color:var(--txt)}
+.tab.on{color:var(--txt);border-color:var(--line2);background:var(--panel)}
+.top-right{margin-left:auto;display:flex;align-items:center;gap:12px}
+.live-dot{width:8px;height:8px;border-radius:50%;background:var(--green);box-shadow:0 0 8px var(--green);animation:pulse 1.6s infinite}
+.live-dot.stale{background:var(--amber);box-shadow:0 0 8px var(--amber);animation:none}
+.eye{background:none;border:1px solid var(--line2);color:var(--muted);width:34px;height:34px;border-radius:9px;cursor:pointer;display:grid;place-items:center}
+.eye:hover,.eye.on{color:var(--cyan);border-color:var(--cyan)}
+.logout-form{margin:0}
+.ghost{background:none;border:1px solid var(--line2);color:var(--muted);font:inherit;font-size:12px;padding:6px 12px;border-radius:8px;cursor:pointer}
+.ghost:hover{color:var(--txt);border-color:var(--line2)}
+@keyframes pulse{0%,100%{opacity:1}50%{opacity:.45}}
+
+/* ---- layout ---- */
+main{max-width:1240px;margin:0 auto;padding:18px 22px 60px;display:flex;flex-direction:column;gap:16px}
+
+/* ---- WAN strip ---- */
+.wan-strip{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px}
+.wan-card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:14px 16px;position:relative;overflow:hidden}
+.wan-label{font-size:10px;letter-spacing:.16em;text-transform:uppercase;color:var(--muted);margin-bottom:6px}
+.wan-head{display:flex;align-items:center;gap:8px;font-size:13px;font-weight:600;margin-bottom:6px}
+.led{width:9px;height:9px;border-radius:50%;background:var(--muted)}
+.led.green{background:var(--green);box-shadow:0 0 8px var(--green)}
+.led.yellow,.led.amber{background:var(--amber);box-shadow:0 0 8px var(--amber)}
+.led.red{background:var(--red);box-shadow:0 0 8px var(--red)}
+.wan-vals{display:flex;gap:14px;font:700 19px var(--mono)}
+.wan-down{color:var(--cyan)} .wan-up{color:var(--magenta)}
+.wan-down::before{content:"↓ "} .wan-up::before{content:"↑ "}
+.wan-meta{font-size:11px;color:var(--muted);margin-top:6px;font-family:var(--mono)}
+.wan-online{font:700 19px var(--mono);color:var(--green)}
+.wan-spark{position:absolute;right:0;bottom:0;width:55%;height:34px;opacity:.7;pointer-events:none}
+.wan-spark svg{width:100%;height:100%}
+
+/* ---- controls ---- */
+.controls{display:flex;flex-direction:column;gap:10px}
+.windows{display:flex;gap:6px;flex-wrap:wrap}
+.windows button{background:var(--panel);border:1px solid var(--line);color:var(--muted);font:inherit;font-size:12px;
+  padding:6px 13px;border-radius:8px;cursor:pointer}
+.windows button:hover{color:var(--txt)}
+.windows button.on{color:var(--cyan);border-color:var(--cyan);background:#38d9c812}
+.scrub-row{display:flex;align-items:center;gap:12px}
+#scrub{flex:1;accent-color:var(--cyan);height:4px}
+.scrub-time{font:11px var(--mono);color:var(--muted);min-width:130px;text-align:right}
+
+/* ---- KPIs ---- */
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:12px}
+.kpi{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:14px 16px}
+.kpi-label{font-size:10px;letter-spacing:.16em;text-transform:uppercase;color:var(--muted)}
+.kpi-val{font:800 24px var(--mono);margin-top:4px}
+.kpi-val.cyan{color:var(--cyan)} .kpi-val.magenta{color:var(--magenta)}
+.kpi-sub{font-size:11px;color:var(--muted);margin-top:2px;font-family:var(--mono)}
+
+/* ---- panels ---- */
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:16px}
+.panel-head{display:flex;align-items:baseline;justify-content:space-between;gap:10px;margin-bottom:12px}
+.panel-sub{font-size:11px;color:var(--muted);font-family:var(--mono)}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:16px}
+
+/* ---- chart ---- */
+.chart-panel .chart-wrap{position:relative;height:220px}
+#chart{width:100%;height:100%;display:block}
+.chart-tip{position:absolute;pointer-events:none;background:#0b0e17f2;border:1px solid var(--line2);border-radius:8px;
+  padding:6px 10px;font-size:12px;z-index:3;white-space:nowrap}
+.legend-inline{font-size:11px;color:var(--muted);display:flex;align-items:center;gap:6px}
+.lg{width:10px;height:3px;border-radius:2px;display:inline-block}
+.lg.dn{background:var(--cyan)} .lg.up{background:var(--magenta)}
+
+/* ---- bars ---- */
+.bars{display:flex;flex-direction:column;gap:9px}
+.bar{display:flex;flex-direction:column;gap:3px}
+.bar .lbl{display:flex;justify-content:space-between;gap:10px;font-size:12px}
+.bar .lbl .nm{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.bar .lbl .vl{font:11px var(--mono);color:var(--muted);flex:none}
+.bar .track{height:6px;border-radius:3px;background:var(--panel2);overflow:hidden}
+.bar .fill{height:100%;border-radius:3px;background:linear-gradient(90deg,var(--cyan),#7beeff)}
+.bar .fill.magenta{background:linear-gradient(90deg,var(--magenta),#f2a0c4)}
+.bar .fill.amber{background:linear-gradient(90deg,var(--amber),#ffd9a0)}
+.bar .fill.green{background:linear-gradient(90deg,var(--green),#a4e8c0)}
+.bar .fill.red{background:linear-gradient(90deg,var(--red),#f0a0ac)}
+.bar .sub{font-size:10px;color:var(--muted);font-family:var(--mono)}
+.empty{color:var(--muted);font-size:12px;padding:8px 0}
+.flag{display:inline-block;width:18px;height:13px;border-radius:2px;vertical-align:-2px;margin-right:4px;object-fit:cover}
+
+/* ---- map ---- */
+.map-panel .map-wrap{position:relative;height:380px;border-radius:10px;overflow:hidden;background:#0a0d18;cursor:grab}
+.map-wrap.grabbing{cursor:grabbing}
+.map-ctl{display:flex;gap:6px}
+.map-ctl button{background:var(--panel2);border:1px solid var(--line);color:var(--muted);font:inherit;font-size:11px;
+  padding:4px 10px;border-radius:7px;cursor:pointer}
+.map-ctl button:hover{color:var(--txt)}
+.map-ctl button.on{color:var(--cyan);border-color:var(--cyan)}
+.map-hint{position:absolute;bottom:10px;left:50%;transform:translateX(-50%);font:10px var(--mono);letter-spacing:.12em;
+  color:var(--muted);text-transform:uppercase;pointer-events:none;opacity:.8}
+.map-tooltip{position:absolute;pointer-events:none;background:#0b0e17f2;border:1px solid var(--line2);border-radius:8px;
+  padding:6px 10px;font-size:12px;z-index:3;white-space:nowrap}
+
+/* map engine classes (SVG markup from map.js, restyled) */
+.country{fill:var(--land);stroke:#39415f;stroke-width:.35;transition:fill .6s}
+.country.hot{stroke:var(--cyan)}
+.graticule{fill:none;stroke:#39415f;stroke-width:.4;stroke-opacity:.3}
+.sphere-fill{fill:#0d1526;stroke:#39415f88;stroke-width:1}
+.arc{fill:none;stroke-linecap:round}
+.arc.static{stroke:var(--cyan);stroke-opacity:.22}
+.pkt{fill:#bff5ee}
+.comet .tail{fill:none;stroke:var(--cyan);stroke-linecap:round;stroke-opacity:.75}
+.comet .head{fill:#fff}
+.home .radar{animation:spin 3.2s linear infinite;transform-origin:0 0}
+.home .radar .wedge{fill:var(--cyan)}
+.home .radar .edge{stroke:#7beeff;stroke-width:1.5;stroke-opacity:.9}
+.home .radar-ring{fill:none;stroke:var(--cyan);stroke-opacity:.25;stroke-dasharray:2 4}
+.home .home-ring{fill:none;stroke:var(--cyan);stroke-width:1.5;transform-origin:0 0;animation:homering 2.2s ease-out infinite}
+.home .home-ring.r2{animation-delay:1.1s}
+.home .home-dot{fill:#fff;stroke:var(--cyan);stroke-width:2}
+.home .home-lab{fill:var(--cyan);font:700 9px var(--mono);letter-spacing:.2em;paint-order:stroke;stroke:#0b0e17;stroke-width:3px}
+@keyframes spin{to{transform:rotate(360deg)}}
+@keyframes homering{0%{transform:scale(1);opacity:1}100%{transform:scale(5);opacity:0}}
+.lab line{stroke:#7beeff;stroke-opacity:.5;stroke-width:.8}
+.lab text{paint-order:stroke;stroke:#0b0e17;stroke-width:3px;stroke-linejoin:round}
+.lab .t1{fill:#e8fbff;font:700 11px var(--sans)}
+.lab .t2{fill:#8b93ab;font:10px var(--mono)}
+.country,.graticule,.arc,.ping,.sphere-fill,.radar-ring{vector-effect:non-scaling-stroke}
+.dst{fill:var(--cyan);fill-opacity:.8;stroke:#b6f6ff;stroke-width:.6;cursor:pointer}
+.dst:hover{fill:#fff}
+.ping{fill:none;stroke:var(--cyan);stroke-width:1.5}
+
+/* ---- devices table ---- */
+.tbl-wrap{overflow-x:auto}
+.tbl{width:100%;border-collapse:collapse;font-size:13px}
+.tbl th{text-align:left;font-size:10px;letter-spacing:.14em;text-transform:uppercase;color:var(--muted);
+  padding:8px 10px;border-bottom:1px solid var(--line)}
+.tbl td{padding:9px 10px;border-bottom:1px solid var(--line)}
+.tbl tr:last-child td{border-bottom:0}
+.dot{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:6px}
+.dot.ok{background:var(--green);box-shadow:0 0 6px var(--green)}
+.dot.warn{background:var(--amber)}
+.dot.bad{background:var(--red)}
+.settings-note{color:var(--muted);font-size:13px}
+
+/* ---- IP panel ---- */
+.ip-panel{position:fixed;top:64px;right:22px;width:min(420px,92vw);max-height:70vh;overflow:auto;z-index:50;
+  background:var(--panel);border:1px solid var(--line2);border-radius:14px;padding:16px;box-shadow:0 12px 40px #00000088}
+.ip-head{display:flex;justify-content:space-between;align-items:center;margin-bottom:8px}
+.ip-note{font-size:11px;color:var(--muted);margin-bottom:10px}
+.ip-list{display:flex;flex-direction:column;gap:10px}
+.ip-device{border:1px solid var(--line);border-radius:10px;padding:10px 12px}
+.ip-device .nm{font-weight:600;font-size:13px}
+.ip-device .mac{font:11px var(--mono);color:var(--muted);margin-top:2px}
+.ip-device .ips{margin-top:6px;display:flex;flex-wrap:wrap;gap:6px}
+.ip-device .ips span{font:11px var(--mono);background:var(--panel2);border:1px solid var(--line);border-radius:6px;padding:2px 7px}

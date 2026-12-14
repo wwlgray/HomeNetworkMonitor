@@ -1,0 +1,177 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Activity · {{TITLE}}</title>
+<link rel="stylesheet" href="/css/dashboard.css">
+<script>window.TM = { static: "/" };</script>
+</head>
+<body>
+<header class="top">
+  <div class="brand">
+    <span class="brand-dot"></span>
+    <div>
+      <div class="brand-name" id="brand-name">{{TITLE}}</div>
+      <div class="brand-sub" id="brand-sub">activity</div>
+    </div>
+  </div>
+  <nav class="tabs">
+    <button class="tab on" data-tab="activity">Activity</button>
+    <button class="tab" data-tab="devices">Devices</button>
+    <button class="tab" data-tab="settings">Settings</button>
+  </nav>
+  <div class="top-right">
+    <span class="live-dot" id="live-dot" title="live"></span>
+    <button class="eye" id="btn-ips" title="Show IPs and MACs (admin only)">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
+    </button>
+    <form method="post" action="/logout" class="logout-form">
+      <button class="ghost" type="submit">Sign out</button>
+    </form>
+  </div>
+</header>
+
+<main id="view-activity">
+  <!-- live WAN strip -->
+  <section class="wan-strip" id="wan-strip">
+    <div class="wan-card" id="wan-total">
+      <div class="wan-label">Total</div>
+      <div class="wan-vals"><span class="wan-down" id="wan-total-down">—</span><span class="wan-up" id="wan-total-up">—</span></div>
+      <div class="wan-spark"><svg id="wan-spark" viewBox="0 0 200 34" preserveAspectRatio="none"></svg></div>
+    </div>
+    <div class="wan-card" id="wan-1">
+      <div class="wan-head"><span class="led" id="wan-1-led"></span><span id="wan-1-name">WAN 1</span></div>
+      <div class="wan-vals"><span class="wan-down" id="wan-1-down">—</span><span class="wan-up" id="wan-1-up">—</span></div>
+      <div class="wan-meta" id="wan-1-meta"></div>
+    </div>
+    <div class="wan-card" id="wan-2">
+      <div class="wan-head"><span class="led" id="wan-2-led"></span><span id="wan-2-name">WAN 2</span></div>
+      <div class="wan-vals"><span class="wan-down" id="wan-2-down">—</span><span class="wan-up" id="wan-2-up">—</span></div>
+      <div class="wan-meta" id="wan-2-meta"></div>
+    </div>
+    <div class="wan-card wan-mini">
+      <div class="wan-label">Devices online</div>
+      <div class="wan-vals"><span class="wan-online" id="dev-online">—</span></div>
+      <div class="wan-meta" id="dev-online-sub"></div>
+    </div>
+  </section>
+
+  <!-- window + scrubber -->
+  <section class="controls">
+    <div class="windows" id="windows">
+      <button data-w="1h">1 hour</button>
+      <button data-w="6h">6 hours</button>
+      <button class="on" data-w="24h">24 hours</button>
+      <button data-w="7d">7 days</button>
+      <button data-w="30d">30 days</button>
+    </div>
+    <div class="scrub-row">
+      <input type="range" id="scrub" min="0" max="100" value="100" step="0.1" aria-label="Timeline scrubber">
+      <span class="scrub-time" id="scrub-time">now</span>
+    </div>
+  </section>
+
+  <!-- KPI row -->
+  <section class="kpis" id="kpis">
+    <div class="kpi"><div class="kpi-label">Download</div><div class="kpi-val cyan" id="kpi-down">—</div><div class="kpi-sub" id="kpi-down-sub"></div></div>
+    <div class="kpi"><div class="kpi-label">Upload</div><div class="kpi-val magenta" id="kpi-up">—</div><div class="kpi-sub" id="kpi-up-sub"></div></div>
+    <div class="kpi"><div class="kpi-label">Flows</div><div class="kpi-val" id="kpi-flows">—</div><div class="kpi-sub" id="kpi-flows-sub"></div></div>
+    <div class="kpi"><div class="kpi-label">Devices</div><div class="kpi-val" id="kpi-devices">—</div><div class="kpi-sub" id="kpi-devices-sub"></div></div>
+    <div class="kpi"><div class="kpi-label">Remote hosts</div><div class="kpi-val" id="kpi-remotes">—</div><div class="kpi-sub" id="kpi-remotes-sub"></div></div>
+  </section>
+
+  <!-- timeline chart -->
+  <section class="chart-panel">
+    <div class="panel-head">
+      <h2>Traffic</h2>
+      <div class="legend-inline"><span class="lg dn"></span>download <span class="lg up"></span>upload</div>
+    </div>
+    <div class="chart-wrap"><svg id="chart" preserveAspectRatio="none"></svg>
+      <div class="chart-tip" id="chart-tip" hidden></div>
+    </div>
+  </section>
+
+  <!-- activity map -->
+  <section class="map-panel">
+    <div class="panel-head">
+      <h2>Activity map</h2>
+      <div class="map-ctl">
+        <button id="map-flat" class="on" title="Flat map">Flat</button>
+        <button id="map-globe" title="Globe">Globe</button>
+        <button id="map-in" title="Zoom in">+</button>
+        <button id="map-out" title="Zoom out">−</button>
+        <button id="map-reset" title="Reset view">⟲</button>
+      </div>
+    </div>
+    <div class="map-wrap" id="map-wrap">
+      <svg id="worldmap"></svg>
+      <div class="map-hint" id="map-hint">scroll to zoom · drag to pan · click a dot to fly there</div>
+      <div class="map-tooltip" id="map-tip" hidden></div>
+    </div>
+  </section>
+
+  <!-- panels grid -->
+  <section class="grid">
+    <div class="panel" id="panel-devices">
+      <div class="panel-head"><h2>Top talkers</h2><span class="panel-sub" id="devices-sub"></span></div>
+      <div class="bars" id="dev-bars"></div>
+    </div>
+    <div class="panel" id="panel-new">
+      <div class="panel-head"><h2>New &amp; returning</h2><span class="panel-sub">last 30 days</span></div>
+      <div class="bars" id="new-bars"></div>
+    </div>
+    <div class="panel" id="panel-orgs">
+      <div class="panel-head"><h2>Companies</h2><span class="panel-sub" id="orgs-sub"></span></div>
+      <div class="bars" id="org-bars"></div>
+    </div>
+    <div class="panel" id="panel-countries">
+      <div class="panel-head"><h2>Countries</h2><span class="panel-sub" id="countries-sub"></span></div>
+      <div class="bars" id="country-bars"></div>
+    </div>
+    <div class="panel" id="panel-services">
+      <div class="panel-head"><h2>Services</h2><span class="panel-sub" id="services-sub"></span></div>
+      <div class="bars" id="service-bars"></div>
+    </div>
+    <div class="panel" id="panel-remotes">
+      <div class="panel-head"><h2>Top remote hosts</h2><span class="panel-sub" id="remotes-sub"></span></div>
+      <div class="bars" id="remote-bars"></div>
+    </div>
+  </section>
+</main>
+
+<!-- devices tab -->
+<main id="view-devices" hidden>
+  <section class="panel" id="panel-inventory">
+    <div class="panel-head"><h2>Devices</h2><span class="panel-sub" id="inv-sub"></span></div>
+    <div class="tbl-wrap"><table class="tbl" id="inv-table">
+      <thead><tr><th>Device</th><th>Vendor</th><th>Status</th><th>First seen</th><th>Last seen</th></tr></thead>
+      <tbody></tbody>
+    </table></div>
+  </section>
+</main>
+
+<!-- settings tab -->
+<main id="view-settings" hidden>
+  <section class="panel">
+    <div class="panel-head"><h2>Settings</h2></div>
+    <p class="settings-note">The settings page is separate: <a href="/settings">open it here</a>.</p>
+  </section>
+</main>
+
+<!-- IP/MAC panel (admin only, behind the eye button) -->
+<div class="ip-panel" id="ip-panel" hidden>
+  <div class="ip-head">
+    <h2>IPs &amp; MACs</h2>
+    <button class="ghost" id="ip-close" title="Close">✕</button>
+  </div>
+  <div class="ip-note">Admin only. Fetched on request - these values are never in the page source.</div>
+  <div class="ip-list" id="ip-list"></div>
+</div>
+
+<script src="/vendor/d3.min.js"></script>
+<script src="/vendor/topojson-client.min.js"></script>
+<script src="/map.js"></script>
+<script src="/js/dashboard.js"></script>
+</body>
+</html>

@@ -200,6 +200,19 @@ app.Use(async (context, next) =>
     await next();
 });
 
+// Static assets for the dashboard: css, js, the map engine and its vendor data, the flags.
+// These carry no data of any kind - the page itself is served by the "/" endpoint below, which
+// reads the shell from wwwroot and patches the title in. Registered before the auth middleware
+// so the browser can load them on the login page too; the shell page and every data endpoint
+// still sit behind the cookie.
+app.UseStaticFiles(new StaticFileOptions
+{
+    FileProvider = new Microsoft.Extensions.FileProviders.PhysicalFileProvider(
+        Path.Combine(AppContext.BaseDirectory, "wwwroot")),
+    RequestPath = "",
+    OnPrepareResponse = ctx => ctx.Context.Response.Headers.CacheControl = "public,max-age=300",
+});
+
 app.UseAuthentication();
 app.UseAuthorization();
 app.UseRateLimiter();
@@ -239,6 +252,10 @@ app.MapPost("/login", async ([FromForm] string? userName, [FromForm] string? pas
     return Results.LocalRedirect(LocalOnly(returnUrl));
 }).AllowAnonymous().RequireRateLimiting("login");
 
+// Logout is a plain POST form from the dashboard shell, which carries no antiforgery token
+// (the shell is a static file). The cookie is SameSite=Lax and the antiforgery cookie is
+// SameSite=Strict, so a cross-site POST never carries the auth cookie - the CSRF risk here is
+// a nuisance logout, not a data change, and the login form itself keeps its token.
 app.MapPost("/logout", async (HttpContext context) =>
 {
     await context.SignOutAsync();
@@ -291,10 +308,58 @@ app.MapGet("/api/settings", (Store store) => Results.Json(new
 app.MapGet("/api/health", (Store store) => Results.Json(new { ok = true, snapshots = store.SnapshotCount }))
     .RequireAuthorization();
 
+// ------------------------------------------------------------------ dashboard
+// The home screen behind the login. The page is a shell: every panel is filled by the JSON
+// endpoints below, so the HTML carries no data - and in particular no IPs or MACs. The page
+// itself is wwwroot/dashboard.html, served as a static file; the title setting is patched in
+// here so the shell never has to know about settings.
+app.MapGet("/", (Store store, HttpContext context) =>
+{
+    context.Response.Headers.CacheControl = "no-store";
+    var title = SettingsStore.View(store).FirstOrDefault(s => s.Key == SettingsStore.TitleKey)?.Value;
+    var html = DashboardShell(title);
+    return Results.Content(html, "text/html; charset=utf-8");
+}).RequireAuthorization();
+
+// The traffic breakdowns for one window and (optionally) one device. Same shape as the Python
+// collector's traffic_stats; see DashboardApi for the query shapes. The payload carries no IPs
+// or MACs - the eye button's endpoint is the only place they leave.
+app.MapGet("/api/stats", (Store store, DeviceInventory inventory, LiveState live, FakeRouterPoller poller,
+    string? window, string? lan) =>
+{
+    var payload = DashboardApi.Stats(store, inventory, live, poller,
+        string.IsNullOrWhiteSpace(window) ? "24h" : window,
+        string.IsNullOrWhiteSpace(lan) ? null : lan);
+    return Results.Json(payload, new JsonSerializerOptions(JsonSerializerDefaults.Web)
+    {
+        DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull,
+    });
+}).RequireAuthorization();
+
+// The eye-button endpoint: admin-only, and the only place IPs and MACs leave the service. The
+// cookie is the gate; the answer is HMAC-signed with a per-run key so it cannot be replayed.
+app.MapGet("/api/devices/ips", (Store store, HttpContext context) =>
+    DashboardApi.MapIpEndpoint(store, context)).RequireAuthorization();
+
 app.Run();
 return 0;
 
 // ------------------------------------------------------------------ helpers
+
+/// <summary>Reads the dashboard shell from wwwroot and patches in the title setting. The file
+/// itself is static; this is the only dynamic part of the page.</summary>
+static string DashboardShell(string? title)
+{
+    var path = Path.Combine(AppContext.BaseDirectory, "wwwroot", "dashboard.html");
+    var html = File.Exists(path)
+        ? File.ReadAllText(path)
+        : "<!DOCTYPE html><html lang=\"en\"><head><meta charset=\"utf-8\"><title>Home Network Monitor</title></head><body>" +
+          "<p>Dashboard page not found. Rebuild the service.</p></body></html>";
+    var safeTitle = string.IsNullOrWhiteSpace(title) ? "Home Network Monitor" : WebUtility.HtmlEncode(title);
+    // The shell's <title> and brand line are the only things the title setting changes.
+    html = html.Replace("{{TITLE}}", safeTitle);
+    return html;
+}
 
 static string LocalOnly(string? url) =>
     url is { Length: > 0 } && url[0] == '/' && !url.StartsWith("//") && !url.StartsWith("/\\") ? url : "/";
