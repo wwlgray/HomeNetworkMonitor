@@ -3,6 +3,7 @@
     <Project Path="src/HomeNetworkMonitor.Core/HomeNetworkMonitor.Core.csproj" />
     <Project Path="src/HomeNetworkMonitor.Store/HomeNetworkMonitor.Store.csproj" />
     <Project Path="src/HomeNetworkMonitor.Ingest/HomeNetworkMonitor.Ingest.csproj" />
+    <Project Path="src/HomeNetworkMonitor.Import/HomeNetworkMonitor.Import.csproj" />
     <Project Path="src/HomeNetworkMonitor.Service/HomeNetworkMonitor.Service.csproj" />
   </Folder>
   <Folder Name="/tests/">

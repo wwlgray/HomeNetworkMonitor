@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <RootNamespace>HomeNetworkMonitor.Import</RootNamespace>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\HomeNetworkMonitor.Store\HomeNetworkMonitor.Store.csproj" />
+    <ProjectReference Include="..\HomeNetworkMonitor.Ingest\HomeNetworkMonitor.Ingest.csproj" />
+    <InternalsVisibleTo Include="HomeNetworkMonitor.Tests" />
+  </ItemGroup>
+
+</Project>

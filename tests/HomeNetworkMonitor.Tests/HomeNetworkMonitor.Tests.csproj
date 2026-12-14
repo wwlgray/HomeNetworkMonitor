@@ -17,6 +17,7 @@
     <ProjectReference Include="..\..\src\HomeNetworkMonitor.Core\HomeNetworkMonitor.Core.csproj" />
     <ProjectReference Include="..\..\src\HomeNetworkMonitor.Store\HomeNetworkMonitor.Store.csproj" />
     <ProjectReference Include="..\..\src\HomeNetworkMonitor.Ingest\HomeNetworkMonitor.Ingest.csproj" />
+    <ProjectReference Include="..\..\src\HomeNetworkMonitor.Import\HomeNetworkMonitor.Import.csproj" />
     <ProjectReference Include="..\..\src\HomeNetworkMonitor.Service\HomeNetworkMonitor.Service.csproj" />
     <Using Include="Xunit" />
   </ItemGroup>
