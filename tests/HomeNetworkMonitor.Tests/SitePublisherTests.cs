@@ -883,6 +883,38 @@ public class SitePublisherTests : IDisposable
         Assert.True(_store.HistoryAnswered("gap-1"));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task The_radio_link_is_pushed_only_to_a_site_that_takes_it_and_never_with_an_address(bool siteTakesLink)
+    {
+        Seed();
+        var (local, remote) = DemoData.LinkReading("a", _demo.SeededAt.ToUnixTimeSeconds());
+        _store.AddRadioSample(local);
+        _store.AddRadioSample(remote!);
+        _site.Answer = _ => new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent(JsonSerializer.Serialize(new PushResponse { AcceptsLink = siteTakesLink }),
+                Encoding.UTF8, "application/json"),
+        };
+        _store.SetSetting(SettingsStore.SiteUrlKey, "https://example.com");
+        using var publisher = SeededPublisher();
+        publisher.ApplySettings();
+
+        // The rollup's own answer tells the publisher what the site takes; the link rides right
+        // behind the rollup in the same tick.
+        await publisher.TickForTestAsync(CancellationToken.None);
+
+        var link = _site.Received.Where(r => r.Kind == PushKinds.Link).ToList();
+        if (!siteTakesLink) { Assert.Empty(link); return; }
+        var sent = PushPayloadJson.Read<LinkPush>(JsonNode.Parse(Assert.Single(link).Body)!["payload"]!.GetValue<string>())!;
+        Assert.Equal(["a/local", "a/remote"], sent.Ends.Select(e => $"{e.Radio}/{e.End}").Order());
+        Assert.Equal(local.SignalDbm, sent.Ends.Single(e => e.End == "local").SignalDbm);
+        var json = Assert.Single(link).Body;
+        Assert.DoesNotMatch(@"(?i)([0-9a-f]{2}:){5}[0-9a-f]{2}", json);
+        Assert.DoesNotMatch(@"192\.0\.2\.\d+", json);
+    }
+
     [Fact]
     public async Task A_push_that_fails_is_counted_and_the_last_error_shown()
     {

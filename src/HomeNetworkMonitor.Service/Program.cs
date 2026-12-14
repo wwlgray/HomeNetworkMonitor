@@ -158,6 +158,9 @@ ApplyIngestSettings(syslogSlot, store.GetSetting(SettingsStore.SyslogListenKey) 
 // restarting the console run does not double the history. The fake router poll feeds the same
 // RouterState shape a real poll produces, and the inventory applies it like any other poll.
 DemoData? demo = null;
+// The radio link: polls the two radios when their hosts are set (or the demo generator).
+var radioPoller = new RadioPoller(store);
+radioPoller.ApplySettings();
 var routerPoller = new FakeRouterPoller(store, inventory);
 
 // The real router backend. Built from the settings; a settings change swaps it in. The poller
@@ -215,6 +218,8 @@ if (demoMode)
     demo.Start();
     builder.Services.AddSingleton(demo);
     routerPoller.UseFake(() => demo.Poll());
+    radioPoller.UseFake(DemoData.LinkReading);
+    if (store.LatestRadioSamples().Count == 0) demo.SeedLink(DateTimeOffset.UtcNow);
     Console.WriteLine("Demo mode: synthetic data. This run writes only to its own data directory.");
 
     // A demo database has no admin yet, and the login page says so. Seed a throwaway admin so the
@@ -225,6 +230,8 @@ if (demoMode)
         store.SetAdmin(AdminSetup.AdminUserName, PasswordHash.Hash(DemoData.DemoAdminPassword));
 }
 builder.Services.AddSingleton(routerPoller);
+builder.Services.AddSingleton(radioPoller);
+radioPoller.Start();
 
 // GeoIP: make sure the files exist before the first flow arrives. A machine with no internet
 // still runs; it just has no geolocation until a download succeeds. In demo mode there is
@@ -380,7 +387,7 @@ app.MapPost("/settings", async (HttpContext context, Store store) =>
     // Router settings can change the backend the poller talks to: rebuild it here so the next
     // poll already uses the new address, credentials or certificate setting. The website push
     // reads its own settings here too, so saving the site URL needs no restart.
-    if (problems.Count == 0) { ApplyRouterSettings(); publisher.ApplySettings(); }
+    if (problems.Count == 0) { ApplyRouterSettings(); publisher.ApplySettings(); radioPoller.ApplySettings(); }
     return problems.Count == 0
         ? Results.LocalRedirect("/settings?saved=1")
         : Results.LocalRedirect("/settings?error=" + Uri.EscapeDataString(string.Join(" ", problems)));
@@ -397,7 +404,7 @@ app.MapGet("/api/settings", (Store store) => Results.Json(new
     }),
 })).RequireAuthorization();
 
-app.MapGet("/api/health", (Store store, SitePublisher publisher, FakeRouterPoller poller) =>
+app.MapGet("/api/health", (Store store, SitePublisher publisher, FakeRouterPoller poller, RadioPoller radios) =>
 {
     var (pushed, failed, lastError, lastSnapshot, lastRollup) = publisher.Status;
     var polls = poller.Health;
@@ -405,6 +412,12 @@ app.MapGet("/api/health", (Store store, SitePublisher publisher, FakeRouterPolle
     {
         ok = true,
         snapshots = store.SnapshotCount,
+        // The radio link: each configured radio's last poll - source (airos or snmp), error,
+        // and whether its certificate changed. No host, no address.
+        radio_link = RadioPoller.Radios.Select(r => (Id: r, Status: radios.StatusOf(r)))
+            .Where(x => x.Status.Configured)
+            .Select(x => new { radio = x.Id, ok = x.Status.Ok, source = x.Status.Source, error = x.Status.Error,
+                               certificate_changed = x.Status.CertificateChanged, last_ok = x.Status.LastOk }),
         // The router poll: how many, how many failed, the current run of failures and the last
         // error the router gave (its own words; no address, no credential).
         router_poll = new
@@ -494,6 +507,14 @@ app.MapPost("/api/devices/edit", async (HttpContext context, Store store) =>
     if (edit is null) return Results.BadRequest();
     return DashboardApi.EditDevice(store, edit) ? Results.Ok(new { ok = true }) : Results.NotFound();
 }).RequireAuthorization().DisableAntiforgery();
+
+// The link tab: both radios' latest readings and the chosen window's series. No addresses.
+app.MapGet("/api/link", (Store store, RadioPoller radios, string? window) =>
+    Results.Json(LinkApi.Build(store, radios, window ?? "24h", DateTimeOffset.UtcNow),
+        new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web)
+        {
+            PropertyNamingPolicy = System.Text.Json.JsonNamingPolicy.SnakeCaseLower,
+        })).RequireAuthorization();
 
 app.MapGet("/api/devices/ips", (Store store, HttpContext context) =>
     DashboardApi.MapIpEndpoint(store, context)).RequireAuthorization();

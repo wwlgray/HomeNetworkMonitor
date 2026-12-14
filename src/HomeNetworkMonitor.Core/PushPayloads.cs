@@ -38,6 +38,10 @@ public static class PushKinds
     /// Sent only to a site that says it accepts it (<see cref="PushResponse.AcceptsBackfill"/>).</summary>
     public const string Backfill = "backfill";
 
+    /// <summary>The radio link's newest readings (see <see cref="LinkPush"/>). Sent only to a site
+    /// that says it accepts it (<see cref="PushResponse.AcceptsLink"/>).</summary>
+    public const string Link = "link";
+
     /// <summary>A backfill window: older history goes in hours, which is what the 7- and 30-day
     /// views draw, and keeps thirty days to 720 windows.</summary>
     public const int BackfillWindowSeconds = 3600;
@@ -343,6 +347,39 @@ public sealed record PushResponse
     /// not say so is answered window by window with <see cref="PushKinds.History"/> pushes.</summary>
     [JsonPropertyName("accepts_backfill")]
     public bool AcceptsBackfill { get; init; }
+
+    /// <summary>True when the site takes <see cref="PushKinds.Link"/> pushes.</summary>
+    [JsonPropertyName("accepts_link")]
+    public bool AcceptsLink { get; init; }
+}
+
+/// <summary>The radio link's newest reading of each end. A radio is "a" or "b" and an end is
+/// "local" or "remote": no host name, no address, no MAC.</summary>
+public sealed record LinkPush
+{
+    [JsonPropertyName("ends")]
+    public IReadOnlyList<LinkEnd> Ends { get; init; } = [];
+}
+
+public sealed record LinkEnd
+{
+    [JsonPropertyName("radio")] public required string Radio { get; init; }
+    [JsonPropertyName("end")] public required string End { get; init; }
+    [JsonPropertyName("t")] public required long T { get; init; }
+    [JsonPropertyName("source")] public string? Source { get; init; }
+    [JsonPropertyName("signal_dbm")] public double? SignalDbm { get; init; }
+    [JsonPropertyName("noise_dbm")] public double? NoiseDbm { get; init; }
+    [JsonPropertyName("link_score")] public double? LinkScore { get; init; }
+    [JsonPropertyName("capacity_kbps")] public double? CapacityKbps { get; init; }
+    [JsonPropertyName("rx_kbps")] public double? RxKbps { get; init; }
+    [JsonPropertyName("tx_kbps")] public double? TxKbps { get; init; }
+    [JsonPropertyName("tx_rate")] public string? TxRate { get; init; }
+    [JsonPropertyName("rx_rate")] public string? RxRate { get; init; }
+    [JsonPropertyName("frequency_mhz")] public int? FrequencyMhz { get; init; }
+    [JsonPropertyName("channel_mhz")] public int? ChannelMhz { get; init; }
+    [JsonPropertyName("distance_m")] public int? DistanceM { get; init; }
+    [JsonPropertyName("uptime_s")] public long? UptimeS { get; init; }
+    [JsonPropertyName("eth_mbps")] public int? EthMbps { get; init; }
 }
 
 /// <summary>

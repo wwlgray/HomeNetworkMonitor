@@ -263,6 +263,11 @@ public sealed class SitePublisher : IDisposable
                     _nextRollupAt = now.Add(RollupInterval);
                     _backoff = RetryFloor;
                 }
+                // The radio link rides with the rollup, every five minutes, to a site that takes it.
+                bool link;
+                lock (_gate) link = _siteAcceptsLink;
+                if (link && BuildLink() is { } linkPush)
+                    await SendAsync(PushKinds.Link, PushPayloadJson.Write(linkPush), url, key, cancellation);
             }
             else
             {
@@ -358,7 +363,7 @@ public sealed class SitePublisher : IDisposable
             // again: the site lists the request until it is filled, so answering inside an answer
             // would start the same request over, inside itself.
             var answer = await ReadResponseAsync(response, cancellation);
-            lock (_gate) _siteAcceptsBackfill = answer.AcceptsBackfill;
+            lock (_gate) { _siteAcceptsBackfill = answer.AcceptsBackfill; _siteAcceptsLink = answer.AcceptsLink; }
             if (answerRequests)
                 foreach (var request in answer.HistoryRequests) await AnswerHistoryAsync(request, url, privateKeyPem, cancellation);
             return true;
@@ -391,6 +396,28 @@ public sealed class SitePublisher : IDisposable
 
     /// <summary>Whether the site's last answer said it takes backfill batches.</summary>
     private bool _siteAcceptsBackfill;
+
+    /// <summary>Whether the site's last answer said it takes radio link pushes.</summary>
+    private bool _siteAcceptsLink;
+
+    /// <summary>The radio link's newest reading of each end, address-free. Null when there is
+    /// nothing to send.</summary>
+    internal LinkPush? BuildLink()
+    {
+        var latest = _store.LatestRadioSamples();
+        if (latest.Count == 0) return null;
+        return new LinkPush
+        {
+            Ends = [.. latest.Select(s => new LinkEnd
+            {
+                Radio = s.Radio, End = s.End, T = s.T, Source = s.Source,
+                SignalDbm = s.SignalDbm, NoiseDbm = s.NoiseDbm, LinkScore = s.LinkScore,
+                CapacityKbps = s.CapacityKbps, RxKbps = s.RxKbps, TxKbps = s.TxKbps,
+                TxRate = s.TxRate, RxRate = s.RxRate, FrequencyMhz = s.FrequencyMhz,
+                ChannelMhz = s.ChannelMhz, DistanceM = s.DistanceM, UptimeS = s.UptimeS, EthMbps = s.EthMbps,
+            })],
+        };
+    }
 
     /// <summary>
     /// Uploads one requested range, in answer to the request the site filed. The range comes from

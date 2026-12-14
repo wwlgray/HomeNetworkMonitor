@@ -15,7 +15,7 @@ namespace HomeNetworkMonitor.Database;
 public sealed class Store : IDisposable
 {
     /// <summary>The shape this build expects. Bump it, and add a step to <see cref="Migrate"/>.</summary>
-    public const int SchemaVersion = 5;
+    public const int SchemaVersion = 6;
 
     private readonly SqliteConnection _connection;
     private readonly object _gate = new();
@@ -149,6 +149,7 @@ public sealed class Store : IDisposable
             2 => SchemaV3,
             3 => SchemaV4,
             4 => SchemaV5,
+            5 => SchemaV6,
             _ => throw new InvalidOperationException($"No migration from schema version {fromVersion}."),
         };
         command.ExecuteNonQuery();
@@ -197,6 +198,34 @@ public sealed class Store : IDisposable
     /// asked for and the moment the range was uploaded. The site's own copy of the data is the
     /// source of truth; this row only says "answered", so an answered request is never re-sent.
     /// </summary>
+    /// <summary>
+    /// Version 6: the radio link. One row per radio end per poll: the local radio's view ("local")
+    /// and what it reports about the far end ("remote"). Kept without limit, like the raw traffic
+    /// minutes; the charts bucket it. No address of any kind - a radio is "a" or "b".
+    /// </summary>
+    private const string SchemaV6 = """
+        CREATE TABLE IF NOT EXISTS radio_samples (
+            t              INTEGER NOT NULL,
+            radio          TEXT    NOT NULL,
+            end_name       TEXT    NOT NULL,
+            source         TEXT    NOT NULL,
+            signal_dbm     REAL,
+            noise_dbm      REAL,
+            link_score     REAL,
+            capacity_kbps  REAL,
+            rx_kbps        REAL,
+            tx_kbps        REAL,
+            tx_rate        TEXT,
+            rx_rate        TEXT,
+            frequency_mhz  INTEGER,
+            channel_mhz    INTEGER,
+            distance_m     INTEGER,
+            uptime_s       INTEGER,
+            eth_mbps       INTEGER,
+            PRIMARY KEY (radio, end_name, t)
+        );
+        """;
+
     private const string SchemaV5 = """
         CREATE TABLE IF NOT EXISTS push_history (
             request_id  TEXT PRIMARY KEY,
@@ -695,6 +724,63 @@ public sealed class Store : IDisposable
         return merged;
     }
 
+    // ---------------------------------------------------------------- radio link
+
+    /// <summary>Stores one radio end's reading. A second reading for the same radio, end and
+    /// second replaces the first.</summary>
+    public void AddRadioSample(RadioSample s)
+    {
+        ArgumentNullException.ThrowIfNull(s);
+        Execute("""
+            INSERT OR REPLACE INTO radio_samples (t, radio, end_name, source, signal_dbm, noise_dbm, link_score,
+                capacity_kbps, rx_kbps, tx_kbps, tx_rate, rx_rate, frequency_mhz, channel_mhz, distance_m, uptime_s, eth_mbps)
+            VALUES (@t, @radio, @end, @source, @signal, @noise, @score, @capacity, @rx, @tx, @txr, @rxr, @freq, @chan,
+                @dist, @up, @eth)
+            """,
+            ("@t", s.T), ("@radio", s.Radio), ("@end", s.End), ("@source", s.Source), ("@signal", s.SignalDbm),
+            ("@noise", s.NoiseDbm), ("@score", s.LinkScore), ("@capacity", s.CapacityKbps), ("@rx", s.RxKbps),
+            ("@tx", s.TxKbps), ("@txr", s.TxRate), ("@rxr", s.RxRate), ("@freq", s.FrequencyMhz),
+            ("@chan", s.ChannelMhz), ("@dist", s.DistanceM), ("@up", s.UptimeS), ("@eth", s.EthMbps));
+    }
+
+    /// <summary>The newest reading of each radio end.</summary>
+    public IReadOnlyList<RadioSample> LatestRadioSamples() =>
+        Query("""
+            SELECT s.* FROM radio_samples s
+            JOIN (SELECT radio, end_name, MAX(t) t FROM radio_samples GROUP BY radio, end_name) n
+              ON n.radio = s.radio AND n.end_name = s.end_name AND n.t = s.t
+            ORDER BY s.radio, s.end_name;
+            """, ReadRadioSamples);
+
+    /// <summary>One radio end's readings since <paramref name="since"/>, averaged into buckets of
+    /// <paramref name="bucketSeconds"/> - what the 24-hour, 7-day and 30-day charts draw.</summary>
+    public IReadOnlyList<RadioSample> RadioSeries(string radio, string end, long since, int bucketSeconds) =>
+        Query("""
+            SELECT (t / @bucket) * @bucket t, radio, end_name, MAX(source) source,
+                   AVG(signal_dbm) signal_dbm, AVG(noise_dbm) noise_dbm, AVG(link_score) link_score,
+                   AVG(capacity_kbps) capacity_kbps, AVG(rx_kbps) rx_kbps, AVG(tx_kbps) tx_kbps,
+                   MAX(tx_rate) tx_rate, MAX(rx_rate) rx_rate, MAX(frequency_mhz) frequency_mhz,
+                   MAX(channel_mhz) channel_mhz, MAX(distance_m) distance_m, MAX(uptime_s) uptime_s,
+                   MIN(eth_mbps) eth_mbps
+            FROM radio_samples WHERE radio = @radio AND end_name = @end AND t >= @since
+            GROUP BY t / @bucket ORDER BY 1;
+            """, ReadRadioSamples, ("@bucket", Math.Max(1, bucketSeconds)), ("@radio", radio), ("@end", end), ("@since", since));
+
+    private static IReadOnlyList<RadioSample> ReadRadioSamples(SqliteDataReader r)
+    {
+        var rows = new List<RadioSample>();
+        double? D(string c) => r.IsDBNull(r.GetOrdinal(c)) ? null : r.GetDouble(r.GetOrdinal(c));
+        int? I(string c) => r.IsDBNull(r.GetOrdinal(c)) ? null : (int)r.GetInt64(r.GetOrdinal(c));
+        string? S(string c) => r.IsDBNull(r.GetOrdinal(c)) ? null : r.GetString(r.GetOrdinal(c));
+        while (r.Read())
+            rows.Add(new RadioSample(r.GetInt64(r.GetOrdinal("t")), r.GetString(r.GetOrdinal("radio")),
+                r.GetString(r.GetOrdinal("end_name")), r.GetString(r.GetOrdinal("source")),
+                D("signal_dbm"), D("noise_dbm"), D("link_score"), D("capacity_kbps"), D("rx_kbps"), D("tx_kbps"),
+                S("tx_rate"), S("rx_rate"), I("frequency_mhz"), I("channel_mhz"), I("distance_m"),
+                r.IsDBNull(r.GetOrdinal("uptime_s")) ? null : r.GetInt64(r.GetOrdinal("uptime_s")), I("eth_mbps")));
+        return rows;
+    }
+
     // ---------------------------------------------------------------- push history
 
     /// <summary>
@@ -744,3 +830,20 @@ public sealed record DeviceRow(
     bool Online,
     string? Tags,
     string? Note);
+
+/// <summary>
+/// One radio end's reading: the local radio ("local") or the far end as the local radio reports
+/// it ("remote"). Signal and noise in dBm; capacity and throughput in kbps (rx is what this end
+/// receives); rates as the radio reports them (an MCS index and stream count from airOS, a rate
+/// from SNMP); distance in metres; the Ethernet port's speed in Mbps. Null where the source gave
+/// nothing. No address.
+/// </summary>
+public sealed record RadioSample(
+    long T, string Radio, string End, string Source,
+    double? SignalDbm, double? NoiseDbm, double? LinkScore, double? CapacityKbps,
+    double? RxKbps, double? TxKbps, string? TxRate, string? RxRate,
+    int? FrequencyMhz, int? ChannelMhz, int? DistanceM, long? UptimeS, int? EthMbps)
+{
+    /// <summary>Signal above the noise floor, in dB.</summary>
+    public double? MarginDb => SignalDbm is { } s && NoiseDbm is { } n ? s - n : null;
+}

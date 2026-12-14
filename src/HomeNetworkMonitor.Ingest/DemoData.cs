@@ -1,3 +1,4 @@
+using HomeNetworkMonitor.Database;
 namespace HomeNetworkMonitor.Ingest;
 
 /// <summary>
@@ -385,6 +386,38 @@ public sealed class DemoData : IDisposable
     /// their bases. The dashboard's live WAN panel and devices-online list read this through
     /// the same <see cref="RouterState"/> a real poll produces.
     /// </summary>
+    /// <summary>
+    /// A synthetic reading of one demo radio link: a 150-metre 5 GHz hop, signal wandering a few
+    /// dB with the time of day, the far end of radio B on a 100 Mbps switch port so the tab's
+    /// warning has something to show. Deterministic in <paramref name="t"/>.
+    /// </summary>
+    public static (RadioSample Local, RadioSample? Remote) LinkReading(string radio, long t)
+    {
+        var phase = (t % 86400) / 86400.0 * 2 * Math.PI;
+        var offset = radio == "a" ? 0 : 6;
+        double Wobble(double amp, int salt) => Math.Round(amp * Math.Sin(phase + salt) + amp / 3 * Math.Sin(t / 977.0 + salt), 1);
+        var busy = 0.5 + 0.5 * Math.Sin(phase - 1.2);
+        RadioSample End(string end, double signal, double noise, double capacity, int eth) => new(
+            t, radio, end, "demo", signal + Wobble(2.5, end.Length), noise + Wobble(1, end.Length + 3),
+            Math.Clamp(92 + Wobble(6, 5), 0, 100), capacity + Wobble(40000, 7),
+            Math.Round(capacity * 0.08 * busy + 2000, 0), Math.Round(capacity * 0.01 * busy + 300, 0),
+            "MCS 9 x2", "MCS 8 x2", 5500 + offset * 10, 80, 150 + offset, 264888 + t % 100000, eth);
+        return (End("local", -59 - offset, -89, 560000, 1000), End("remote", -58 - offset, -90, 640000, radio == "b" ? 100 : 1000));
+    }
+
+    /// <summary>Thirty days of link history for both demo radios, every ten minutes.</summary>
+    public void SeedLink(DateTimeOffset now)
+    {
+        var end = now.ToUnixTimeSeconds() / 600 * 600;
+        foreach (var radio in new[] { "a", "b" })
+            for (var t = end - 30L * 86400; t <= end; t += 600)
+            {
+                var (local, remote) = LinkReading(radio, t);
+                _store.AddRadioSample(local);
+                if (remote is not null) _store.AddRadioSample(remote);
+            }
+    }
+
     public RouterState Poll()
     {
         var tick = Environment.TickCount / 5000;

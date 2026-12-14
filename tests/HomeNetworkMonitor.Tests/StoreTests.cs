@@ -65,7 +65,7 @@ public class StoreTests : IDisposable
         // v2 adds the ingest tables: flows, traffic rollups, events and the remote cache.
         // v4 adds the device inventory: devices and their IP history.
         // v5 adds the push history: the memory of which history requests were answered.
-        Assert.Equal(["admin", "device_ips", "devices", "events", "flows", "push_history", "remotes",
+        Assert.Equal(["admin", "device_ips", "devices", "events", "flows", "push_history", "radio_samples", "remotes",
                       "settings", "snapshots", "traffic", "traffic_d", "traffic_h"], tables);
     }
 

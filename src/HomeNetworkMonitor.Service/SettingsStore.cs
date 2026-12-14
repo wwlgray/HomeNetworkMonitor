@@ -22,6 +22,17 @@ public static class SettingsStore
 
     // Themes: what a browser that has not picked one is shown. Each browser's own pick is kept in
     // that browser and wins; these are only the starting point.
+    // The radio link (two Ubiquiti radios). Off until a radio's host is set. The pins are each
+    // radio's certificate fingerprint, written on first contact - not Definitions: the page has no
+    // business editing them, only the "trust again" switch clears them.
+    public const string RadioAHostKey = "radio_a_host";
+    public const string RadioBHostKey = "radio_b_host";
+    public const string RadioUserKey = "radio_user";
+    public const string RadioPasswordKey = "radio_password";
+    public const string RadioSnmpCommunityKey = "radio_snmp_community";
+    public const string RadioRepinKey = "radio_repin";
+    public static string RadioPinKey(string radio) => $"radio_{radio}_pin";
+
     public const string ThemeKey = "theme_default";
     public const string ThemeAutoDarkKey = "theme_auto_dark";
     public const string ThemeAutoLightKey = "theme_auto_light";
@@ -85,6 +96,19 @@ public static class SettingsStore
             Default: "5514"),
         new(TitleKey, "Page title", SettingKind.Text, "Display",
             "Shown in the browser tab and on the login page.", Default: "Home Network Monitor"),
+        new(RadioAHostKey, "Radio A", SettingKind.Text, "Radio link",
+            "The first radio's IP address or host name (HTTPS). Leave empty to turn the link tab off."),
+        new(RadioBHostKey, "Radio B", SettingKind.Text, "Radio link",
+            "The second radio's IP address or host name."),
+        new(RadioUserKey, "Radio user", SettingKind.Text, "Radio link",
+            "A read-only airOS user, the same on both radios."),
+        new(RadioPasswordKey, "Radio password", SettingKind.Secret, "Radio link",
+            "Stored, but never shown again once saved."),
+        new(RadioSnmpCommunityKey, "Radio SNMP community", SettingKind.Secret, "Radio link",
+            "Optional, read-only: used when the HTTPS status read fails. Blank keeps what is stored."),
+        new(RadioRepinKey, "Trust the radios' certificates again", SettingKind.Bool, "Radio link",
+            "Each radio's certificate is remembered on first contact and a different one is refused. " +
+            "Turn this on and save after replacing a radio or resetting its certificate.", Default: "0"),
         new(ThemeKey, "Default theme", SettingKind.Choice, "Display",
             "What a browser that has not picked a theme sees. Each browser's own pick (the palette " +
             "button) is kept in that browser and wins. Auto follows the device's light or dark setting.",

@@ -23,6 +23,7 @@
   <nav class="tabs">
     <button class="tab on" data-tab="activity">Activity</button>
     <button class="tab" data-tab="devices">Devices</button>
+    <button class="tab" data-tab="link" id="tab-link" hidden>Link</button>
     <button class="tab" data-tab="settings">Settings</button>
   </nav>
   <div class="top-right">
@@ -172,6 +173,16 @@
   </section>
 </main>
 
+<!-- link tab: the two radios. Shown only when the host has radios configured. -->
+<main id="view-link" hidden>
+  <div class="controls">
+    <div class="windows" id="link-windows">
+      <button data-w="24h" class="on">24 hours</button><button data-w="7d">7 days</button><button data-w="30d">30 days</button>
+    </div>
+  </div>
+  <div id="link-radios"></div>
+</main>
+
 <!-- settings tab -->
 <main id="view-settings" hidden>
   <section class="panel">
@@ -196,5 +207,6 @@
 <script src="__STATIC__/map.js"></script>
 <script src="__STATIC__/js/dashboard.js"></script>
 <script src="__STATIC__/js/theme.js"></script>
+<script src="__STATIC__/js/link.js"></script>
 </body>
 </html>

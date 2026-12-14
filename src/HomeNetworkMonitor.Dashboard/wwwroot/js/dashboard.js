@@ -464,10 +464,9 @@
   // ------------------------------------------------------------------ tabs + controls
   function setTab(name) {
     for (const t of document.querySelectorAll(".tab")) t.classList.toggle("on", t.dataset.tab === name);
-    $("#view-activity").hidden = name !== "activity";
-    $("#view-devices").hidden = name !== "devices";
-    $("#view-settings").hidden = name !== "settings";
+    for (const v of document.querySelectorAll("main[id^='view-']")) v.hidden = v.id !== `view-${name}`;
     if (name === "devices") renderDevices();
+    window.dispatchEvent(new CustomEvent("hnm-tab", { detail: name }));
   }
 
   document.querySelectorAll(".tab").forEach(t => t.addEventListener("click", () => setTab(t.dataset.tab)));

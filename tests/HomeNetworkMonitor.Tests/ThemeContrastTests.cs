@@ -161,7 +161,7 @@ public partial class ThemeContrastTests
     {
         // themes.css is where colours live; everything else names a variable.
         var root = Wwwroot();
-        var files = new[] { "css/dashboard.css", "js/dashboard.js", "map.js", "dashboard.html", "js/theme.js", "js/theme-boot.js" }
+        var files = new[] { "css/dashboard.css", "js/dashboard.js", "map.js", "dashboard.html", "js/theme.js", "js/theme-boot.js", "js/link.js" }
             .Select(f => Path.Combine(root, f)).Where(File.Exists).ToList();
         Assert.Contains(files, f => f.EndsWith("dashboard.css"));
         var literal = new Regex(@"#[0-9a-fA-F]{3,8}\b(?![\w-])|rgba?\(|hsla?\(");
