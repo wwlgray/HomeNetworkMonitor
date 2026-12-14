@@ -153,6 +153,42 @@ ApplyIngestSettings(syslogSlot, store.GetSetting(SettingsStore.SyslogListenKey) 
 // RouterState shape a real poll produces, and the inventory applies it like any other poll.
 DemoData? demo = null;
 var routerPoller = new FakeRouterPoller(store, inventory);
+
+// The real router backend. Built from the settings; a settings change swaps it in. The poller
+// holds it from the next tick, so saving the settings page does not restart the service.
+IRouterBackendOwner? peplinkBackend = null;
+string peplinkSignature = "";
+void ApplyRouterSettings()
+{
+    var address = store.GetSetting(SettingsStore.RouterAddressKey) ?? "";
+    var user = store.GetSetting(SettingsStore.RouterUserKey) ?? "";
+    var password = store.GetSetting(SettingsStore.RouterPasswordKey) ?? "";
+    var verifyTls = store.GetSetting(SettingsStore.VerifyTlsKey) == "1";
+
+    if (store.GetSetting(SettingsStore.RouterKey) != PeplinkClient.BackendName)
+    {
+        // Not polling a Peplink: drop any backend already built, and say why the strip is idle.
+        if (peplinkBackend is not null) { peplinkBackend.Dispose(); peplinkBackend = null; }
+        if (peplinkSignature.Length > 0)
+        {
+            peplinkSignature = "";
+            routerPoller.UseBackend(null);
+            Console.WriteLine("Router backend: none configured; the dashboard shows no router data.");
+        }
+        return;
+    }
+    // The signature is what decides "did anything change". The password is part of it but is
+    // never logged, compared or stored anywhere else - a changed password just rebuilds.
+    var signature = $"{address}|{user}|{password}|{verifyTls}";
+    if (signature == peplinkSignature) return;
+    peplinkBackend?.Dispose();
+    peplinkBackend = new PeplinkClient(address, user, password, verifyTls);
+    peplinkSignature = signature;
+    routerPoller.UseBackend(peplinkBackend);
+    Console.WriteLine($"Router backend: peplink, polling {address}.");
+}
+if (!demoMode) ApplyRouterSettings();
+
 if (demoMode)
 {
     demo = new DemoData(store, ingest.Traffic, ingest.Live, inventory, ingest.Events);
@@ -324,6 +360,9 @@ app.MapPost("/settings", async (HttpContext context, Store store) =>
             problems.Add(ex.Message);
         }
     }
+    // Router settings can change the backend the poller talks to: rebuild it here so the next
+    // poll already uses the new address, credentials or certificate setting.
+    if (problems.Count == 0) ApplyRouterSettings();
     return problems.Count == 0
         ? Results.LocalRedirect("/settings?saved=1")
         : Results.LocalRedirect("/settings?error=" + Uri.EscapeDataString(string.Join(" ", problems)));

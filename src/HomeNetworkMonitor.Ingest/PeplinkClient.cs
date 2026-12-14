@@ -11,7 +11,7 @@ namespace HomeNetworkMonitor.Ingest;
 /// The session cookie is kept between polls, and a poll that comes back "not ok" drops the
 /// session and the next poll logs in again - exactly what the Python poller did.
 /// </summary>
-public sealed class PeplinkClient : IRouterBackend
+public sealed class PeplinkClient : IRouterBackendOwner
 {
     private readonly HttpClient _http;
     private readonly SocketsHttpHandler? _handler;
@@ -102,6 +102,15 @@ public sealed class PeplinkClient : IRouterBackend
             state.Clients = clients;
             state.DownKbps = clients.Sum(c => c.DownKbps);
             state.UpKbps = clients.Sum(c => c.UpKbps);
+            // The WAN cards read per-WAN rates, and `status.wan.connection` does not report any
+            // - neither the Python poller nor this port ever read them. Rather than leave the
+            // Total card at zero while the client list below it shows live speeds, the sum of
+            // the clients' live speeds is reported as the WAN rate: every client rides a WAN,
+            // so the sum is the WAN's rate. The per-WAN cards still show a dash - the router
+            // does not say which WAN carries which client, and inventing a split would be a
+            // guess dressed as data.
+            state.WanDownKbps = state.DownKbps;
+            state.WanUpKbps = state.UpKbps;
             return state;
         }
         catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or JsonException or InvalidOperationException)

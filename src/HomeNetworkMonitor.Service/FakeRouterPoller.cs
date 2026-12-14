@@ -26,6 +26,7 @@ public sealed class FakeRouterPoller : IDisposable
     private readonly object _gate = new();
     private volatile bool _frozen;
     private readonly ManualResetEventSlim _firstPoll = new(false);
+    private volatile IRouterBackendOwner? _backend;
 
     public FakeRouterPoller(Database.Store store, DeviceInventory inventory)
     {
@@ -37,6 +38,13 @@ public sealed class FakeRouterPoller : IDisposable
     /// <summary>Swaps in the demo generator's poll. Call before the loop's first tick, or the
     /// first poll may already have run (harmless: it reports "no router configured").</summary>
     public void UseFake(Func<RouterState> fake) => _fake = fake;
+
+    /// <summary>
+    /// Swaps in the real backend - the configured router client. Like <see cref="UseFake"/>, it
+    /// takes effect from the next tick. Passing null drops the backend: the poller goes back to
+    /// reporting "no router configured". The backend is not disposed here - the caller owns it.
+    /// </summary>
+    public void UseBackend(IRouterBackendOwner? backend) => _backend = backend;
 
     /// <summary>
     /// Tests only: freezes the loop after the first completed poll, so the state the payload is
@@ -63,7 +71,10 @@ public sealed class FakeRouterPoller : IDisposable
             catch (OperationCanceledException) { break; }
             try
             {
-                var state = _fake?.Invoke() ?? new RouterState { Ok = false, Error = "No router is configured yet." };
+                RouterState state;
+                if (_fake is { } fake) state = fake();
+                else if (_backend is { } backend) state = await backend.PollAsync(cancellation);
+                else state = new RouterState { Ok = false, Error = "No router is configured yet." };
                 lock (_gate) _last = state;
                 if (state.Ok)
                 {

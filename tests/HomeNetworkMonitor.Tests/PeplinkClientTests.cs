@@ -120,6 +120,11 @@ public class PeplinkClientTests
         // The totals are the sum of every client's live speed: down 1500+2000+250, up 300+500+100.
         Assert.Equal(3750, state.DownKbps, 3);
         Assert.Equal(900, state.UpKbps, 3);
+
+        // The WAN rate is the same sum: `status.wan.connection` reports no per-WAN rate, and the
+        // Total card reads the WAN rate, so it shows the client sum rather than a dishonest zero.
+        Assert.Equal(3750, state.WanDownKbps, 3);
+        Assert.Equal(900, state.WanUpKbps, 3);
     }
 
     [Fact]

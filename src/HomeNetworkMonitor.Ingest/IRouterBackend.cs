@@ -20,3 +20,11 @@ public interface IRouterBackend
     /// </summary>
     Task<RouterState> PollAsync(CancellationToken cancellation = default);
 }
+
+/// <summary>
+/// A backend that holds resources (PeplinkClient owns an HttpClient and a cookie container) is
+/// disposable. The service owns the backend it builds and disposes it when the settings change.
+/// </summary>
+public interface IRouterBackendOwner : IRouterBackend, IDisposable
+{
+}
