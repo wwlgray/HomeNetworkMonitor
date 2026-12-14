@@ -52,27 +52,30 @@
   // ------------------------------------------------------------------ WAN strip
   function renderWan(tr) {
     const rt = tr.router;
-    // The total card: the live per-direction rate from the flow window, plus a sparkline of
-    // the last few samples so the eye can see it move.
-    $("#wan-total-down").textContent = bps(tr.live_down_bps);
-    $("#wan-total-up").textContent = bps(tr.live_up_bps);
-    S.rateHistory.push([tr.live_down_bps, tr.live_up_bps]);
+    // The total card and the per-WAN cards read the router's own per-WAN rate - the same
+    // numbers, so they always agree. The router reports a rate per WAN; the total is the sum
+    // of the WANs that are up, which is exactly what the cards below show per WAN.
+    const wanList = rt.wan || [];
+    const wanDown = wanList.reduce((s, w) => s + (w.down_kbps || 0), 0);
+    const wanUp = wanList.reduce((s, w) => s + (w.up_kbps || 0), 0);
+    $("#wan-total-down").textContent = bps(wanDown * 1000);
+    $("#wan-total-up").textContent = bps(wanUp * 1000);
+    S.rateHistory.push([wanDown * 1000, wanUp * 1000]);
     if (S.rateHistory.length > 120) S.rateHistory.shift();
     drawSpark();
 
-    // Per-WAN cards: the router's own status. The live split per WAN is not available (the
-    // router reports per-client speeds), so the active WAN shows the client sum as a hint.
-    const active = (rt.wan || []).find(w => w.led === "green");
-    for (const w of rt.wan || []) {
+    // Per-WAN cards: the router's own status, and the rate each WAN reports. A WAN that
+    // reports no rate (standby, or a poll that did not carry rates) shows a dash.
+    for (const w of wanList) {
       const card = $(`#wan-${w.id}`);
       if (!card) continue;
       $(`#wan-${w.id}-name`).textContent = w.name || `WAN ${w.id}`;
       const led = $(`#wan-${w.id}-led`);
       led.className = "led " + (w.led === "green" ? "green" : w.led === "yellow" || w.led === "amber" ? "amber" : w.led === "red" ? "red" : "");
       $(`#wan-${w.id}-meta`).textContent = [w.status, w.type, w.uptime ? `up ${fmt(Math.round(w.uptime / 3600))}h` : null].filter(Boolean).join(" · ");
-      if (w === active) {
-        $(`#wan-${w.id}-down`).textContent = bps(rt.down_kbps * 1000);
-        $(`#wan-${w.id}-up`).textContent = bps(rt.up_kbps * 1000);
+      if (w.down_kbps > 0 || w.up_kbps > 0) {
+        $(`#wan-${w.id}-down`).textContent = bps(w.down_kbps * 1000);
+        $(`#wan-${w.id}-up`).textContent = bps(w.up_kbps * 1000);
       } else {
         $(`#wan-${w.id}-down`).textContent = "—";
         $(`#wan-${w.id}-up`).textContent = "—";

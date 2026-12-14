@@ -398,6 +398,10 @@ public sealed class DemoData : IDisposable
             });
         }
         clients.Sort((a, b) => (b.DownKbps + b.UpKbps).CompareTo(a.DownKbps + a.UpKbps));
+
+        // The router's own per-WAN rate: every client rides WAN 1, so the WAN sum equals the
+        // client sum exactly. The Total card reads this, the per-WAN cards read the same
+        // numbers - the two cards can never disagree.
         return new RouterState
         {
             Ok = true,
@@ -405,13 +409,18 @@ public sealed class DemoData : IDisposable
             Wan =
             [
                 new WanStatus { Id = 1, Name = "WAN 1 · Cable", Status = "Connected", Led = "green",
-                    Ip = WanIp, Type = "ethernet", Uptime = 86400 * 3 + tick * 5, Enable = true, Priority = 1 },
+                    Ip = WanIp, Type = "ethernet", Uptime = 86400 * 3 + tick * 5, Enable = true, Priority = 1,
+                    DownKbps = Math.Round(down, 1), UpKbps = Math.Round(up, 1) },
                 new WanStatus { Id = 2, Name = "WAN 2 · LTE backup", Status = "Standby", Led = "yellow",
                     Ip = null, Type = "cellular", Uptime = null, Enable = true, Priority = 2 },
             ],
             Clients = clients,
             DownKbps = Math.Round(down, 1),
             UpKbps = Math.Round(up, 1),
+            // The router's own total: the sum of the WAN rates above. Same numbers as the
+            // per-WAN cards, so the Total card and the cards can never disagree.
+            WanDownKbps = Math.Round(down, 1),
+            WanUpKbps = Math.Round(up, 1),
         };
     }
 

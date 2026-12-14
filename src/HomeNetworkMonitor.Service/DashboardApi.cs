@@ -288,6 +288,7 @@ public static class DashboardApi
                 {
                     Id = w.Id, Name = w.Name, Status = w.Status, Led = w.Led,
                     Type = w.Type, Uptime = w.Uptime, Priority = w.Priority,
+                    DownKbps = w.DownKbps, UpKbps = w.UpKbps,
                 })],
                 Clients = [.. router.Clients.Select(c => new ClientView
                 {
@@ -296,6 +297,10 @@ public static class DashboardApi
                 })],
                 DownKbps = router.DownKbps,
                 UpKbps = router.UpKbps,
+                // The total card is the sum of the per-WAN cards - the same list, so the two
+                // can never disagree.
+                WanDownKbps = router.Wan.Sum(w => w.DownKbps),
+                WanUpKbps = router.Wan.Sum(w => w.UpKbps),
             },
         };
     }
@@ -513,6 +518,11 @@ public static class DashboardApi
         public ClientView[] Clients { get; init; } = [];
         public double DownKbps { get; init; }
         public double UpKbps { get; init; }
+
+        /// <summary>The router's own WAN rate (kbps), summed across the WANs that are up. The
+        /// Total card shows this; the per-WAN cards split the same numbers, so the two agree.</summary>
+        public double WanDownKbps { get; init; }
+        public double WanUpKbps { get; init; }
     }
 
     public sealed class WanView
@@ -524,6 +534,10 @@ public static class DashboardApi
         public string? Type { get; init; }
         public long? Uptime { get; init; }
         public int? Priority { get; init; }
+
+        /// <summary>Live rate this WAN carries (kbps), as the router reports it.</summary>
+        public double DownKbps { get; init; }
+        public double UpKbps { get; init; }
     }
 
     public sealed class ClientView

@@ -24,6 +24,16 @@ public sealed class RouterState
     public double DownKbps { get; set; }
 
     public double UpKbps { get; set; }
+
+    /// <summary>
+    /// The router's own live rate, in kbps: what the WAN connections themselves report, summed
+    /// across the WANs that are up. The Total card shows this - and it is the sum of the same
+    /// per-WAN numbers the per-WAN cards render, so the two always agree. Zero when the backend
+    /// does not report rates (a real poll today; the demo generator fills it).
+    /// </summary>
+    public double WanDownKbps { get; set; }
+
+    public double WanUpKbps { get; set; }
 }
 
 /// <summary>One WAN connection, as <c>status.wan.connection</c> reports it.</summary>
@@ -45,6 +55,15 @@ public sealed class WanStatus
     public long? Uptime { get; set; }
     public bool? Enable { get; set; }
     public int? Priority { get; set; }
+
+    /// <summary>
+    /// Live rate this WAN carries, in kbps, as the router reports it per connection. The sum
+    /// across the WANs that are up is what the Total card shows - the same source as the
+    /// per-WAN cards, so the two can never disagree.
+    /// </summary>
+    public double DownKbps { get; set; }
+
+    public double UpKbps { get; set; }
 }
 
 /// <summary>One connected client, as <c>status.client</c> reports it.</summary>

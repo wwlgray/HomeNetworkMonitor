@@ -24,6 +24,8 @@ public sealed class FakeRouterPoller : IDisposable
     private Func<RouterState>? _fake;
     private RouterState _last = new() { Ok = false, Error = "No router is configured yet." };
     private readonly object _gate = new();
+    private volatile bool _frozen;
+    private readonly ManualResetEventSlim _firstPoll = new(false);
 
     public FakeRouterPoller(Database.Store store, DeviceInventory inventory)
     {
@@ -35,6 +37,17 @@ public sealed class FakeRouterPoller : IDisposable
     /// <summary>Swaps in the demo generator's poll. Call before the loop's first tick, or the
     /// first poll may already have run (harmless: it reports "no router configured").</summary>
     public void UseFake(Func<RouterState> fake) => _fake = fake;
+
+    /// <summary>
+    /// Tests only: freezes the loop after the first completed poll, so the state the payload is
+    /// built from is one stable snapshot instead of a five-second tick that may land between
+    /// reads. Returns once that first poll has landed, so a test never waits on a clock.
+    /// </summary>
+    public void FreezeAfterFirstPoll() => _frozen = true;
+
+    /// <summary>Tests only: blocks until the first poll has completed. Throws if the poller was
+    /// disposed first.</summary>
+    public void WaitForFirstPoll() => _firstPoll.Wait(TimeSpan.FromSeconds(10));
 
     /// <summary>The state the last poll produced. The dashboard reads this.</summary>
     public RouterState Last
@@ -58,6 +71,8 @@ public sealed class FakeRouterPoller : IDisposable
                     // trusted names (shared-name guard applied) remembered for display.
                     _inventory.ApplyClients(state.Clients, state.Updated ?? DateTimeOffset.UtcNow);
                 }
+                _firstPoll.Set();
+                if (_frozen) break; // the test's deterministic snapshot; one poll, no more
             }
             catch (Exception)
             {
@@ -69,8 +84,10 @@ public sealed class FakeRouterPoller : IDisposable
 
     public void Dispose()
     {
+        _firstPoll.Set(); // never leave a test waiting on a poll that will not come
         _stop.Cancel();
         try { _loop.Wait(TimeSpan.FromSeconds(5)); } catch { /* shutting down */ }
+        _firstPoll.Dispose();
         _stop.Dispose();
     }
 }

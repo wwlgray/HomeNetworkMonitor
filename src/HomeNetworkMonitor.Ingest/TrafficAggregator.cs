@@ -18,6 +18,13 @@ public sealed class TrafficAggregator
     /// <summary>When the last flow was accepted, or null. Shown on the health page.</summary>
     public DateTimeOffset? LastFlow { get; private set; }
 
+    /// <summary>
+    /// Fires once per record, right after it lands in a pending bucket. The tests use it as the
+    /// "the receive loop has processed this datagram" signal, so a wait on the database is a
+    /// wait on a real event, not on a clock.
+    /// </summary>
+    public event Action<FlowRecord>? OnRecord;
+
     public TrafficAggregator(Database.Store store, GeoIp geo)
     {
         _store = store;
@@ -74,6 +81,8 @@ public sealed class TrafficAggregator
         }
 
         LastFlow = now;
+        // The record is in a pending bucket; tell anyone waiting for it (the tests).
+        OnRecord?.Invoke(record);
         return new FlowClassification(lan, remote, rport, record.Proto, up, down);
     }
 

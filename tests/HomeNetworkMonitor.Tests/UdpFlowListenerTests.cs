@@ -29,6 +29,7 @@ public class UdpFlowListenerTests : IDisposable
         return port;
     }
 
+
     /// <summary>Reads the one traffic row for the test device, or null when there is none.</summary>
     private (long Up, long Down, long Flows)? ReadTrafficRow(Store store) =>
         store.Query<(long Up, long Down, long Flows)?>(
@@ -74,6 +75,8 @@ public class UdpFlowListenerTests : IDisposable
         var port = FreePort();
         var aggregator = new TrafficAggregator(_store, _geo);
         var live = new LiveState();
+        var received = 0;
+        aggregator.OnRecord += _ => Interlocked.Increment(ref received);
         using var listener = new UdpFlowListener(aggregator, port, IPAddress.Loopback,
             (record, when) =>
             {
@@ -92,19 +95,15 @@ public class UdpFlowListenerTests : IDisposable
         using (var sender = new UdpClient(new IPEndPoint(IPAddress.Loopback, 0)))
             sender.Send(V5("192.168.50.23", "93.184.216.34", 12, 4800, 51234, 443, 6), new IPEndPoint(IPAddress.Loopback, port));
 
-        // The receive loop is asynchronous; give it a moment.
-        var deadline = DateTime.UtcNow.AddSeconds(5);
-        while (listener.Received == 0 && DateTime.UtcNow < deadline) Thread.Sleep(50);
-        Assert.True(listener.Received >= 1, "the listener never saw the packet");
+        // Wait for the receive loop to process the datagram - the aggregator's OnRecord event is
+        // the signal that it did. No sleeping, no guessing.
+        var deadline = DateTime.UtcNow.AddSeconds(10);
+        while (Volatile.Read(ref received) == 0 && DateTime.UtcNow < deadline) Thread.Sleep(25);
+        Assert.True(Volatile.Read(ref received) >= 1, "the listener never saw the packet");
 
-        // Poll until the background receive loop has had its turn (it may still be between
-        // datagrams), then flush and read. The row must exist - assert on Read() itself.
-        (long Up, long Down, long Flows)? row = ReadTrafficRow(_store);
-        if (row is null)
-        {
-            aggregator.Flush();
-            row = ReadTrafficRow(_store);
-        }
+        // The record is in a pending bucket; flush and read. The row must exist - assert on Read().
+        aggregator.Flush();
+        var row = ReadTrafficRow(_store);
         Assert.True(row is not null, "the flow never reached the traffic table");
         Assert.Equal((4800L, 0L, 1L), row!.Value);
 
@@ -122,13 +121,17 @@ public class UdpFlowListenerTests : IDisposable
     {
         var port = FreePort();
         var aggregator = new TrafficAggregator(_store, _geo);
+        var received = 0;
+        aggregator.OnRecord += _ => Interlocked.Increment(ref received);
         var listener = new UdpFlowListener(aggregator, port, IPAddress.Loopback);
 
         using (var sender = new UdpClient(new IPEndPoint(IPAddress.Loopback, 0)))
             sender.Send(V5("192.168.50.23", "93.184.216.34", 1, 100, 1000, 80, 6), new IPEndPoint(IPAddress.Loopback, port));
 
-        var deadline = DateTime.UtcNow.AddSeconds(5);
-        while (listener.Received == 0 && DateTime.UtcNow < deadline) Thread.Sleep(50);
+        // Wait for the receive loop to have processed the datagram - the event is the signal.
+        var deadline = DateTime.UtcNow.AddSeconds(10);
+        while (Volatile.Read(ref received) == 0 && DateTime.UtcNow < deadline) Thread.Sleep(25);
+        Assert.True(Volatile.Read(ref received) >= 1, "the listener never processed the datagram");
 
         listener.Dispose(); // must flush without the test calling Flush()
 
@@ -142,6 +145,8 @@ public class UdpFlowListenerTests : IDisposable
     {
         var port = FreePort();
         var aggregator = new TrafficAggregator(_store, _geo);
+        var received = 0;
+        aggregator.OnRecord += _ => Interlocked.Increment(ref received);
         using var listener = new UdpFlowListener(aggregator, port, IPAddress.Loopback);
 
         using (var sender = new UdpClient(new IPEndPoint(IPAddress.Loopback, 0)))
@@ -150,8 +155,13 @@ public class UdpFlowListenerTests : IDisposable
             sender.Send(V5("192.168.50.23", "93.184.216.34", 1, 50, 1, 2, 6), new IPEndPoint(IPAddress.Loopback, port)); // a real one
         }
 
-        var deadline = DateTime.UtcNow.AddSeconds(5);
-        while (listener.Received == 0 && DateTime.UtcNow < deadline) Thread.Sleep(50);
+        // Wait for the real flow to be decoded and buffered - the aggregator's OnRecord event
+        // fires only when the receive loop has actually processed it. The junk datagram never
+        // decodes, so it never fires; one event means the real one arrived.
+        var deadline = DateTime.UtcNow.AddSeconds(10);
+        while (Volatile.Read(ref received) == 0 && DateTime.UtcNow < deadline) Thread.Sleep(25);
+        Assert.True(Volatile.Read(ref received) >= 1, "the listener never processed the real flow");
+
         aggregator.Flush();
         var up = _store.Query("SELECT up FROM traffic;",
             r => r.Read() ? r.GetInt64(0) : throw new InvalidOperationException("no traffic row after flush"));

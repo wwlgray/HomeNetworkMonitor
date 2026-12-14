@@ -262,6 +262,32 @@ public class DashboardApiTests : IDisposable
         Assert.DoesNotMatch(new Regex(@"\b[A-F0-9]{12}\b"), json);
     }
 
+    [Fact]
+    public void The_total_WAN_rate_equals_the_sum_of_the_per_WAN_rates()
+    {
+        using var h = Seed();
+        // Freeze the poller after its first poll and wait on the poll itself - no sleeping, and
+        // the snapshot the payload is built from cannot be re-ticked mid-read.
+        h.Poller.FreezeAfterFirstPoll();
+        h.Poller.WaitForFirstPoll();
+
+        var state = h.Poller.Last;
+        var payload = DashboardApi.Stats(h.Store, h.Inventory, h.Live, h.Poller, "24h", null);
+
+        var rt = payload.Router;
+        Assert.NotNull(rt);
+        // The Total card is the sum of the per-WAN cards - the same numbers, so they cannot
+        // disagree. The demo fills the WAN rate; a real poll carries it too.
+        var sumDown = rt.Wan.Sum(w => w.DownKbps);
+        var sumUp = rt.Wan.Sum(w => w.UpKbps);
+        Assert.Equal(sumDown, rt.WanDownKbps, 3);
+        Assert.Equal(sumUp, rt.WanUpKbps, 3);
+        // And the total is the number the front end reads for the Total card.
+        Assert.True(rt.WanDownKbps > 0, "the demo reports a WAN rate");
+        // The per-WAN cards carry exactly what the poller reported.
+        Assert.Equal(state.Wan[0].DownKbps, rt.Wan[0].DownKbps);
+    }
+
     // ---------------------------------------------------------------- the eye-button endpoint
 
     [Fact]

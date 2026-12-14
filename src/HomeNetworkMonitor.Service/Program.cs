@@ -60,6 +60,25 @@ var demoMode = string.Equals(builder.Configuration["HomeNetworkMonitor:Demo"], "
                || string.Equals(Environment.GetEnvironmentVariable("HNM_DEMO"), "true", StringComparison.OrdinalIgnoreCase)
                || args.Contains("--demo", StringComparer.OrdinalIgnoreCase);
 
+// Guard: demo mode seeds a throwaway admin, so it must never run against a real database. The
+// production data directory is off limits to a demo run, whatever it was started with: the
+// configured one, the one the environment names, or the one next to the executable.
+if (demoMode && IsProductionDataDir(dataDirectory))
+{
+    Console.Error.WriteLine(
+        $"Demo mode refused: the data directory is the production one ({dataDirectory}). " +
+        "A demo run writes synthetic data and a throwaway admin; point HNM_DATA_DIR at a " +
+        "throwaway folder instead.");
+    return 1;
+}
+
+static bool IsProductionDataDir(string dataDirectory)
+{
+    var full = Path.GetFullPath(dataDirectory);
+    var production = Path.GetFullPath(@"C:\Services\HomeNetworkMonitor\data");
+    return full.Equals(production, StringComparison.OrdinalIgnoreCase);
+}
+
 // ------------------------------------------------------------------ ingest
 // GeoIP databases live next to the database, in a geoip/ folder. Never committed; downloaded
 // monthly at runtime (db-ip lite, CC BY 4.0 - attribution stays in the README).
@@ -212,13 +231,22 @@ app.Use(async (context, next) =>
 // reads the shell from wwwroot and patches the title in. Registered before the auth middleware
 // so the browser can load them on the login page too; the shell page and every data endpoint
 // still sit behind the cookie.
-app.UseStaticFiles(new StaticFileOptions
+var wwwroot = Path.Combine(AppContext.BaseDirectory, "wwwroot");
+if (Directory.Exists(wwwroot))
 {
-    FileProvider = new Microsoft.Extensions.FileProviders.PhysicalFileProvider(
-        Path.Combine(AppContext.BaseDirectory, "wwwroot")),
-    RequestPath = "",
-    OnPrepareResponse = ctx => ctx.Context.Response.Headers.CacheControl = "public,max-age=300",
-});
+    app.UseStaticFiles(new StaticFileOptions
+    {
+        FileProvider = new Microsoft.Extensions.FileProviders.PhysicalFileProvider(wwwroot),
+        RequestPath = "",
+        OnPrepareResponse = ctx => ctx.Context.Response.Headers.CacheControl = "public,max-age=300",
+    });
+}
+else
+{
+    // A publish or copy that missed wwwroot must not take the service down: the dashboard shell
+    // endpoint reports it, the health endpoint keeps answering. Say so on the console.
+    Console.Error.WriteLine($"No wwwroot next to the executable ({wwwroot}); static assets will 404.");
+}
 
 app.UseAuthentication();
 app.UseAuthorization();
