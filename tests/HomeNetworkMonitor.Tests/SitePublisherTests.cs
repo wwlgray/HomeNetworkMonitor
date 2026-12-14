@@ -532,8 +532,12 @@ public class SitePublisherTests : IDisposable
         // The three kinds that must stay address-free. The snapshot and rollup are built over the
         // seeded demo; the events batch is mapped from a synthetic entry whose source and
         // destination are LAN and private addresses.
-        var snapshot = PushPayloadJson.Write(publisher.BuildSnapshot(DateTimeOffset.UtcNow, windowSeconds: 120));
-        var rollup = PushPayloadJson.Write(publisher.BuildRollup(DateTimeOffset.UtcNow));
+        // Both windows end at the seed's own clock, not the build's: on a slow runner the build's
+        // now can drift far enough past the seed that the newest rows fall out of the window,
+        // and an empty rollup would pass the address checks without testing anything.
+        var seededAt = _demo.SeededAt;
+        var snapshot = PushPayloadJson.Write(publisher.BuildSnapshot(seededAt, windowSeconds: 120));
+        var rollup = PushPayloadJson.Write(publisher.BuildRollup(seededAt));
         // Entry's src is the LAN address 192.168.50.10 and its dst is public: the mapped event
         // must carry neither.
         var events = PushPayloadJson.Write(new EventsPush
