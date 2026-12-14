@@ -59,7 +59,9 @@ public sealed class SitePublisher : IDisposable
     public const int MaxDevicesPerPush = 40;
 
     /// <summary>The most map points one payload carries, and the most companies.</summary>
-    public const int MaxPointsPerPush = 60;
+    public const int MaxPointsPerPush = 100;
+    public const int MaxServicesPerPush = 20;
+    public const int MaxRemotesPerPush = 40;
     public const int MaxOrgsPerPush = 20;
 
     /// <summary>Backoff floor and ceiling. A site that is down is retried, not abandoned.</summary>
@@ -539,7 +541,14 @@ public sealed class SitePublisher : IDisposable
     internal SnapshotPush BuildSnapshot(DateTimeOffset now, int windowSeconds = PushKinds.SnapshotWindowSeconds)
     {
         var state = _poller.Last;
-        var since = now.ToUnixTimeSeconds() - windowSeconds;
+        // Traffic is stored in one-minute rows stamped with the minute's start. A 30-second window
+        // missed the current minute for half of every minute and every earlier one always, so the
+        // snapshot's companies, map points and traffic rows were empty much of the time - the
+        // site's map had nothing to draw. The window reaches back to the start of the previous
+        // minute: never shorter than asked, never empty while traffic flows.
+        var nowSeconds = now.ToUnixTimeSeconds();
+        var since = Math.Min(nowSeconds - windowSeconds, nowSeconds / 60 * 60 - 60);
+        windowSeconds = (int)(nowSeconds - since);
         var (up, down, flows, devices, remotes) = Totals(since);
         var (upBps, downBps) = _ingest.Live.BytesPerSecondByDirection;
 
@@ -575,6 +584,8 @@ public sealed class SitePublisher : IDisposable
             Orgs = OrgRows(since),
             Points = PointRows(since),
             Timeline = TimelineRows(since),
+            Services = ServiceRows(since),
+            Remotes = RemoteRows(since),
             LiveUpBps = upBps,
             LiveDownBps = downBps,
             RouterOk = state.Ok,
@@ -605,6 +616,9 @@ public sealed class SitePublisher : IDisposable
             },
             Devices = DeviceRows(since, until, online: null),
             Orgs = OrgRows(since, until),
+            Points = PointRows(since, until),
+            Services = ServiceRows(since, until),
+            Remotes = RemoteRows(since, until),
             Source = source,
         };
     }
@@ -802,8 +816,8 @@ public sealed class SitePublisher : IDisposable
     /// rollups, both inside one window. Minute rows are never deleted; the rollup folds them into
     /// traffic_h and marks them folded, so the union never double-counts.</summary>
     private const string TrafficSource =
-        "(SELECT t, lan, remote, up, down, flows FROM traffic WHERE t >= @since AND t < @until " +
-        "UNION ALL SELECT t, lan, remote, up, down, flows FROM traffic_h WHERE t >= @since AND t < @until) x";
+        "(SELECT t, lan, remote, proto, rport, up, down, flows FROM traffic WHERE t >= @since AND t < @until " +
+        "UNION ALL SELECT t, lan, remote, proto, rport, up, down, flows FROM traffic_h WHERE t >= @since AND t < @until) x";
 
     private static (string Name, object? Value)[] Window(long since, long? until = null) =>
         [("@since", since), ("@until", until ?? DateTimeOffset.UtcNow.ToUnixTimeSeconds())];
@@ -907,7 +921,8 @@ public sealed class SitePublisher : IDisposable
     private IReadOnlyList<SnapshotOrg> OrgRows(long since, long? until = null) =>
         _store.Query("SELECT COALESCE(r.org,'Unknown') org, " +
             "CASE WHEN COUNT(DISTINCT r.cc) = 1 THEN MAX(r.cc) END cc, " +
-            "SUM(x.up) up, SUM(x.down) down, SUM(x.flows) flows, COUNT(DISTINCT x.remote) remotes " +
+            "SUM(x.up) up, SUM(x.down) down, SUM(x.flows) flows, COUNT(DISTINCT x.remote) remotes, " +
+            "MAX(r.asn) asn, CASE WHEN COUNT(DISTINCT r.cc) = 1 THEN MAX(r.country) END country " +
             "FROM " + TrafficSource + " LEFT JOIN remotes r ON r.ip = x.remote " +
             "GROUP BY COALESCE(r.org,'Unknown') ORDER BY SUM(x.up) + SUM(x.down) DESC LIMIT @limit", r =>
             {
@@ -922,6 +937,8 @@ public sealed class SitePublisher : IDisposable
                         DownBytes = r.GetInt64(3),
                         Flows = r.GetInt64(4),
                         Remotes = r.GetInt32(5),
+                        Asn = r.IsDBNull(6) ? null : r.GetInt64(6),
+                        CountryName = r.IsDBNull(7) ? null : r.GetString(7),
                     });
                 }
                 return rows;
@@ -931,7 +948,7 @@ public sealed class SitePublisher : IDisposable
     /// a rounded one is a city.</summary>
     private IReadOnlyList<SnapshotPoint> PointRows(long since, long? until = null) =>
         _store.Query("SELECT ROUND(r.lat,1) lat, ROUND(r.lon,1) lon, MAX(r.cc) cc, MAX(r.city) city, " +
-            "MAX(r.org) org, SUM(x.up) up, SUM(x.down) down, COUNT(DISTINCT x.remote) remotes " +
+            "MAX(r.org) org, SUM(x.up) up, SUM(x.down) down, COUNT(DISTINCT x.remote) remotes, MAX(r.country) country " +
             "FROM " + TrafficSource + " INNER JOIN remotes r ON r.ip = x.remote " +
             "WHERE r.lat IS NOT NULL AND r.lon IS NOT NULL " +
             "GROUP BY ROUND(r.lat,1), ROUND(r.lon,1) ORDER BY SUM(x.up) + SUM(x.down) DESC LIMIT @limit", r =>
@@ -949,10 +966,66 @@ public sealed class SitePublisher : IDisposable
                         UpBytes = r.GetInt64(5),
                         DownBytes = r.GetInt64(6),
                         Remotes = r.GetInt32(7),
+                        CountryName = r.IsDBNull(8) ? null : r.GetString(8),
                     });
                 }
                 return rows;
             }, [.. Window(since, until), ("@limit", MaxPointsPerPush)]);
+
+    /// <summary>Traffic by protocol and port, named the way the dashboard names it.</summary>
+    private IReadOnlyList<PushService> ServiceRows(long since, long? until = null) =>
+        _store.Query("SELECT proto, rport, SUM(up) up, SUM(down) down, SUM(flows) flows, COUNT(DISTINCT lan) devices " +
+            "FROM " + TrafficSource + " GROUP BY proto, rport ORDER BY SUM(up) + SUM(down) DESC LIMIT @limit", r =>
+            {
+                var rows = new List<PushService>();
+                while (r.Read())
+                {
+                    var proto = r.GetInt32(0);
+                    var port = r.GetInt32(1);
+                    rows.Add(new PushService
+                    {
+                        Proto = proto, Rport = port,
+                        Service = ServiceNames.Name(proto, port), ProtoName = ServiceNames.ProtocolName(proto),
+                        UpBytes = r.GetInt64(2), DownBytes = r.GetInt64(3), Flows = r.GetInt64(4), Devices = r.GetInt32(5),
+                    });
+                }
+                return rows;
+            }, [.. Window(since, until), ("@limit", MaxServicesPerPush)]);
+
+    /// <summary>
+    /// The busiest remote hosts: company, place, ports - and an opaque key in place of the address.
+    /// The address is read for the join and the key, then dropped; it never reaches the payload.
+    /// </summary>
+    private IReadOnlyList<PushRemote> RemoteRows(long since, long? until = null)
+    {
+        var rows = _store.Query("SELECT x.remote, MAX(r.org) org, MAX(r.cc) cc, MAX(r.city) city, MAX(r.country) country, " +
+            "SUM(x.up) up, SUM(x.down) down, MAX(x.t) last, GROUP_CONCAT(DISTINCT x.rport) ports " +
+            "FROM " + TrafficSource + " LEFT JOIN remotes r ON r.ip = x.remote " +
+            "GROUP BY x.remote ORDER BY SUM(x.up) + SUM(x.down) DESC LIMIT @limit", r =>
+            {
+                var list = new List<(string Address, PushRemote Row)>();
+                while (r.Read())
+                {
+                    var ports = (r.IsDBNull(8) ? "" : r.GetString(8))
+                        .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                        .Select(p => int.TryParse(p, out var n) ? n : 0).Where(n => n > 0).Distinct().Take(6).ToList();
+                    list.Add((r.GetString(0), new PushRemote
+                    {
+                        RemoteKey = "",
+                        Org = r.IsDBNull(1) ? null : r.GetString(1),
+                        Cc = r.IsDBNull(2) ? null : r.GetString(2),
+                        City = r.IsDBNull(3) ? null : r.GetString(3),
+                        CountryName = r.IsDBNull(4) ? null : r.GetString(4),
+                        UpBytes = r.GetInt64(5), DownBytes = r.GetInt64(6),
+                        Last = r.IsDBNull(7) ? null : r.GetInt64(7),
+                        Ports = ports,
+                    }));
+                }
+                return list;
+            }, [.. Window(since, until), ("@limit", MaxRemotesPerPush)]);
+        // Keys are derived after the reader closes: DeviceKeys reads the secret from the store.
+        return [.. rows.Select(x => x.Row with { RemoteKey = DeviceKeys.ForRemote(_store, x.Address) })];
+    }
 
     /// <summary>The traffic curve for the snapshot's window, in one-second buckets. The window is
     /// thirty seconds, so this is thirty points - the same shape the dashboard's timeline uses.</summary>

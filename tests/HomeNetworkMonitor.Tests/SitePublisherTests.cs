@@ -240,6 +240,57 @@ public class SitePublisherTests : IDisposable
     }
 
     [Fact]
+    public void A_default_snapshot_carries_companies_map_points_services_and_hosts_at_any_second()
+    {
+        // The site's map and panels drew nothing: the 30-second window missed the minute-stamped
+        // traffic rows. Whatever second of the minute the snapshot is taken, it now has them.
+        Seed();
+        using var publisher = Publisher();
+        foreach (var offset in new[] { 0, 15, 31, 45, 59 })
+        {
+            var at = DateTimeOffset.FromUnixTimeSeconds(_demo.SeededAt.ToUnixTimeSeconds() / 60 * 60 + offset);
+            var snapshot = publisher.BuildSnapshot(at);
+            Assert.True(snapshot.Orgs.Count > 0, $"no companies at second {offset}");
+            Assert.True(snapshot.Points.Count > 0, $"no map points at second {offset}");
+            Assert.True(snapshot.Services.Count > 0, $"no services at second {offset}");
+            Assert.True(snapshot.Remotes.Count > 0, $"no remote hosts at second {offset}");
+        }
+    }
+
+    [Fact]
+    public void A_rollup_carries_map_points_services_and_keyed_hosts_but_no_remote_address()
+    {
+        Seed();
+        using var publisher = Publisher();
+
+        var rollup = publisher.BuildRollup(_demo.SeededAt);
+
+        Assert.NotEmpty(rollup.Points);
+        Assert.NotEmpty(rollup.Services);
+        Assert.Contains(rollup.Services, s => s.Service == "HTTPS" && s.Rport == 443);
+        Assert.NotEmpty(rollup.Remotes);
+        Assert.All(rollup.Remotes, r => Assert.Matches("^[0-9a-f]{16}$", r.RemoteKey));
+        Assert.Equal(rollup.Remotes.Count, rollup.Remotes.Select(r => r.RemoteKey).Distinct().Count());
+        Assert.Contains(rollup.Orgs, o => o.CountryName is not null);
+
+        // No remote host's address crosses, in the rollup or the snapshot.
+        var addresses = _store.Query("SELECT ip FROM remotes", r => { var l = new List<string>(); while (r.Read()) l.Add(r.GetString(0)); return l; });
+        Assert.NotEmpty(addresses);
+        foreach (var json in new[] { PushPayloadJson.Write(rollup), PushPayloadJson.Write(publisher.BuildSnapshot(_demo.SeededAt)) })
+            foreach (var address in addresses)
+                Assert.DoesNotContain($"\"{address}\"", json);
+    }
+
+    [Fact]
+    public void A_remote_key_is_stable_and_differs_per_host()
+    {
+        var a1 = DeviceKeys.ForRemote(_store, "198.51.100.7");
+        Assert.Equal(a1, DeviceKeys.ForRemote(_store, "198.51.100.7"));
+        Assert.NotEqual(a1, DeviceKeys.ForRemote(_store, "198.51.100.8"));
+        Assert.NotEqual(a1, DeviceKeys.For(_store, "02005E005307")); // a separate key space from devices
+    }
+
+    [Fact]
     public void A_snapshot_carries_the_picture_and_never_a_LAN_address()
     {
         Seed();
@@ -267,8 +318,10 @@ public class SitePublisherTests : IDisposable
         Assert.Equal(DemoData.WanIp, wide.Router_.Wan[0].Ip);
         Assert.Contains(wide.Devices, d => d.Name == "Desk-Top"); // a named device crossed
         Assert.True(wide.Devices.All(d => d.Online is true));
-        Assert.Equal(120, wide.WindowSeconds);
-        Assert.Equal(PushKinds.SnapshotWindowSeconds, snapshot.WindowSeconds);
+        // Never shorter than asked, and always back to the start of the previous minute (traffic
+        // rows are stamped with their minute's start).
+        Assert.InRange(wide.WindowSeconds, 120, 180);
+        Assert.InRange(snapshot.WindowSeconds, 60, 120);
 
         // The hard rule: no LAN IP, no MAC, anywhere in the bytes. The WAN's own public address
         // is the only address allowed to cross, and it is already on the page. The 12-hex pattern
@@ -645,13 +698,19 @@ public class SitePublisherTests : IDisposable
         // ask for that device's address: the key ties the device rows to the address rows.
         foreach (var (kind, json) in new[] { (PushKinds.Snapshot, snapshot), (PushKinds.Rollup, rollup) })
         {
-            var keys = KeyRegex().Matches(json).Select(m => m.Value).Distinct().ToList();
+            // The device rows' keys (remote hosts carry their own opaque remote_key, a separate
+            // key space, so the keys are read from the device rows, not from every hex run).
+            var keys = JsonNode.Parse(json)!["devices"]!.AsArray()
+                .Select(d => d!["device_key"]!.GetValue<string>()).Where(k => k.Length > 0).Distinct().ToList();
             Assert.NotEmpty(keys);
             // Every key in the payload is a key of this install: recompute it from the MAC the
             // site's own address rows carry, and it matches.
             var addressKeys = publisher.BuildAddresses().Devices.Select(d => d.DeviceKey).ToHashSet();
             foreach (var key in keys)
                 Assert.Contains(key, addressKeys);
+            // And every remote key is not a device key: the two never collide.
+            foreach (var remote in JsonNode.Parse(json)!["remotes"]!.AsArray())
+                Assert.DoesNotContain(remote!["remote_key"]!.GetValue<string>(), addressKeys);
         }
     }
 

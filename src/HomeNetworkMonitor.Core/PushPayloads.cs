@@ -109,6 +109,13 @@ public sealed record SnapshotPush
     /// <summary>The traffic curve for the window.</summary>
     public IReadOnlyList<SnapshotBucket> Timeline { get; init; } = [];
 
+    /// <summary>Traffic by protocol and port.</summary>
+    public IReadOnlyList<PushService> Services { get; init; } = [];
+
+    /// <summary>The busiest remote hosts: company, place and ports, keyed by an opaque key - never
+    /// the address.</summary>
+    public IReadOnlyList<PushRemote> Remotes { get; init; } = [];
+
     /// <summary>Live rate in bits per second, split by direction.</summary>
     [JsonPropertyName("live_up_bps")]
     public double LiveUpBps { get; init; }
@@ -140,6 +147,16 @@ public sealed record RollupPush
 
     /// <summary>Per-company totals for the window.</summary>
     public IReadOnlyList<SnapshotOrg> Orgs { get; init; } = [];
+
+    /// <summary>Where the window's traffic went on the map (the 7- and 30-day maps on the site are
+    /// built from these).</summary>
+    public IReadOnlyList<SnapshotPoint> Points { get; init; } = [];
+
+    /// <summary>The window's traffic by protocol and port.</summary>
+    public IReadOnlyList<PushService> Services { get; init; } = [];
+
+    /// <summary>The window's busiest remote hosts, keyed by an opaque key - never the address.</summary>
+    public IReadOnlyList<PushRemote> Remotes { get; init; } = [];
 
     /// <summary>Which kind of data this is: a five-minute rollup, or an older range asked for
     /// by the site. The site stores both in the same table; this says which it is.</summary>
@@ -271,6 +288,14 @@ public sealed record SnapshotOrg
     [JsonPropertyName("org")]
     public required string Org { get; init; }
 
+    /// <summary>The company's autonomous system number, when the lookup gave one.</summary>
+    [JsonPropertyName("asn")]
+    public long? Asn { get; init; }
+
+    /// <summary>The country's name (the code is <see cref="Country"/>).</summary>
+    [JsonPropertyName("country_name")]
+    public string? CountryName { get; init; }
+
     [JsonPropertyName("cc")]
     public string? Country { get; init; }
 
@@ -313,6 +338,44 @@ public sealed record SnapshotPoint
 
     [JsonPropertyName("remotes")]
     public required int Remotes { get; init; }
+
+    /// <summary>The country's name (the code is <see cref="Country"/>).</summary>
+    [JsonPropertyName("country_name")]
+    public string? CountryName { get; init; }
+}
+
+/// <summary>Traffic on one protocol and port. The service name is the dashboard's own label
+/// ("HTTPS", "QUIC"); the numbers are the window's.</summary>
+public sealed record PushService
+{
+    [JsonPropertyName("proto")] public required int Proto { get; init; }
+    [JsonPropertyName("rport")] public required int Rport { get; init; }
+    [JsonPropertyName("service")] public string? Service { get; init; }
+    [JsonPropertyName("proto_name")] public string? ProtoName { get; init; }
+    [JsonPropertyName("up_bytes")] public required long UpBytes { get; init; }
+    [JsonPropertyName("down_bytes")] public required long DownBytes { get; init; }
+    [JsonPropertyName("flows")] public required long Flows { get; init; }
+    [JsonPropertyName("devices")] public required int Devices { get; init; }
+}
+
+/// <summary>
+/// One remote host's numbers for a window: its company, place and the ports used. The public IP
+/// does not cross: the home dashboard's own panel never shows it, the site needs nothing it
+/// would add, and it would tie the household to specific servers. <see cref="RemoteKey"/> is an
+/// opaque per-install key (HMAC of the address) so the site can add a host up across windows
+/// without ever holding the address.
+/// </summary>
+public sealed record PushRemote
+{
+    [JsonPropertyName("remote_key")] public required string RemoteKey { get; init; }
+    [JsonPropertyName("org")] public string? Org { get; init; }
+    [JsonPropertyName("cc")] public string? Cc { get; init; }
+    [JsonPropertyName("city")] public string? City { get; init; }
+    [JsonPropertyName("country_name")] public string? CountryName { get; init; }
+    [JsonPropertyName("up_bytes")] public required long UpBytes { get; init; }
+    [JsonPropertyName("down_bytes")] public required long DownBytes { get; init; }
+    [JsonPropertyName("last")] public long? Last { get; init; }
+    [JsonPropertyName("ports")] public IReadOnlyList<int> Ports { get; init; } = [];
 }
 
 /// <summary>One point on the traffic curve.</summary>

@@ -68,4 +68,18 @@ public static class DeviceKeys
         var hash = HMACSHA256.HashData(secret, Encoding.ASCII.GetBytes(normalised));
         return Convert.ToHexString(hash, 0, KeyLength / 2).ToLowerInvariant();
     }
+
+    /// <summary>
+    /// The opaque key for a remote host: the first 16 hex characters of HMAC-SHA256 over
+    /// "remote:" and the address, with the same per-install secret as the device keys (the prefix
+    /// keeps the two key spaces apart). It lets the site add one host up across windows without
+    /// holding its address; on its own it gives nothing away.
+    /// </summary>
+    public static string ForRemote(Database.Store store, string address)
+    {
+        ArgumentNullException.ThrowIfNull(store);
+        ArgumentException.ThrowIfNullOrWhiteSpace(address);
+        var hash = HMACSHA256.HashData(EnsureSecret(store), Encoding.ASCII.GetBytes("remote:" + address.Trim().ToLowerInvariant()));
+        return Convert.ToHexString(hash, 0, KeyLength / 2).ToLowerInvariant();
+    }
 }
