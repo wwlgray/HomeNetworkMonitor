@@ -68,6 +68,31 @@ public sealed class Store : IDisposable
         }
     }
 
+    /// <summary>
+    /// Runs <paramref name="work"/> inside one transaction on the store's connection. Used by the
+    /// legacy import, which writes millions of rows and cannot afford one transaction per row.
+    /// The work must not call back into <see cref="Query"/>, <see cref="Execute"/> or any other
+    /// method of this store: the gate is held for the whole run.
+    /// </summary>
+    public void InTransaction(Action<SqliteConnection> work)
+    {
+        ArgumentNullException.ThrowIfNull(work);
+        lock (_gate)
+        {
+            using var transaction = _connection.BeginTransaction();
+            try
+            {
+                work(_connection);
+                transaction.Commit();
+            }
+            catch
+            {
+                transaction.Rollback();
+                throw;
+            }
+        }
+    }
+
 
     public int Execute(string sql, params (string Name, object? Value)[] parameters)
     {
