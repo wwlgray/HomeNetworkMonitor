@@ -257,6 +257,14 @@ builder.Services.AddRateLimiter(options =>
         _ => new FixedWindowRateLimiterOptions { PermitLimit = 10, Window = TimeSpan.FromMinutes(5) }));
 });
 
+// Static web assets (the Dashboard RCL's css, js, map engine, vendor data, flags and the
+// runtime config) are served through the manifest built next to the executable. In Development
+// the framework reads the manifest from the content root; the content root is pinned to the
+// executable's folder above, so point it at the output folder when running from a published
+// layout. The production service runs in Production and never touches this.
+if (builder.Environment.IsDevelopment())
+    builder.Configuration["ContentRoot"] = AppContext.BaseDirectory;
+
 var app = builder.Build();
 
 app.Use(async (context, next) =>
@@ -271,26 +279,22 @@ app.Use(async (context, next) =>
 });
 
 // Static assets for the dashboard: css, js, the map engine and its vendor data, the flags.
-// These carry no data of any kind - the page itself is served by the "/" endpoint below, which
-// reads the shell from wwwroot and patches the title in. Registered before the auth middleware
-// so the browser can load them on the login page too; the shell page and every data endpoint
-// still sit behind the cookie.
-var wwwroot = Path.Combine(AppContext.BaseDirectory, "wwwroot");
-if (Directory.Exists(wwwroot))
+// They ship from the HomeNetworkMonitor.Dashboard RCL as static web assets and are served from
+// there - at publish time they land under wwwroot/_content/HomeNetworkMonitor.Dashboard, not in
+// the app's own wwwroot. They carry no data of any kind: the page itself is served by the "/"
+// endpoint below, which reads the shell and patches the title in. Registered before the auth
+// middleware so the browser can load them on the login page too; the shell page and every data
+// endpoint still sit behind the cookie. The runtime config (_dashboard.js) is written next to
+// the executable first, so the page can find it whatever the asset layout is.
+try
 {
-    app.UseStaticFiles(new StaticFileOptions
-    {
-        FileProvider = new Microsoft.Extensions.FileProviders.PhysicalFileProvider(wwwroot),
-        RequestPath = "",
-        OnPrepareResponse = ctx => ctx.Context.Response.Headers.CacheControl = "public,max-age=300",
-    });
+    DashboardConfig.Write(AppContext.BaseDirectory);
 }
-else
+catch (Exception ex)
 {
-    // A publish or copy that missed wwwroot must not take the service down: the dashboard shell
-    // endpoint reports it, the health endpoint keeps answering. Say so on the console.
-    Console.Error.WriteLine($"No wwwroot next to the executable ({wwwroot}); static assets will 404.");
+    Console.Error.WriteLine($"Could not write the dashboard config ({ex.Message}); the page will use its defaults.");
 }
+app.UseStaticFiles();
 
 app.UseAuthentication();
 app.UseAuthorization();
@@ -449,23 +453,57 @@ return 0;
 
 // ------------------------------------------------------------------ helpers
 
-/// <summary>Reads the dashboard shell from wwwroot and patches in the title setting. The file
-/// itself is static; this is the only dynamic part of the page.</summary>
+/// <summary>Reads the dashboard shell and patches in the title setting. The file itself is
+/// static; this is the only dynamic part of the page. The shell's __STATIC__ marker is the
+/// static-asset prefix: the Dashboard RCL's assets are served under
+/// /_content/HomeNetworkMonitor.Dashboard, which is where the browser fetches css, js, vendor
+/// data and flags from.</summary>
 static string DashboardShell(string? title)
 {
-    var path = Path.Combine(AppContext.BaseDirectory, "wwwroot", "dashboard.html");
+    var path = DashboardShellPath();
     var html = File.Exists(path)
         ? File.ReadAllText(path)
         : "<!DOCTYPE html><html lang=\"en\"><head><meta charset=\"utf-8\"><title>Home Network Monitor</title></head><body>" +
           "<p>Dashboard page not found. Rebuild the service.</p></body></html>";
     var safeTitle = string.IsNullOrWhiteSpace(title) ? "Home Network Monitor" : WebUtility.HtmlEncode(title);
     // The shell's <title> and brand line are the only things the title setting changes.
-    html = html.Replace("{{TITLE}}", safeTitle);
+    html = html.Replace("{{TITLE}}", safeTitle).Replace("__STATIC__", "/_content/HomeNetworkMonitor.Dashboard");
     return html;
 }
 
 static string LocalOnly(string? url) =>
     url is { Length: > 0 } && url[0] == '/' && !url.StartsWith("//") && !url.StartsWith("/\\") ? url : "/";
+
+/// <summary>Finds the dashboard shell. The RCL's assets are served through the static web
+/// assets manifest, but the shell is read from disk here so the title can be patched in - so
+/// the published layout (wwwroot/_content) and the development layout (the RCL's own folder)
+/// are both tried. The first file that exists wins.</summary>
+static string DashboardShellPath()
+{
+    // Published: the RCL's assets are copied under wwwroot/_content.
+    var published = Path.Combine(AppContext.BaseDirectory, "wwwroot", "_content", "HomeNetworkMonitor.Dashboard", "dashboard.html");
+    if (File.Exists(published)) return published;
+
+    // Development (dotnet run / tests): walk up from the output folder until the RCL's own
+    // wwwroot is found. The repo layout is src/<project>/bin/<config>/<tfm>, so the RCL sits
+    // three levels up from the output folder.
+    return FindByWalkingUp("..", "..", "..", "HomeNetworkMonitor.Dashboard", "wwwroot", "dashboard.html")
+           ?? published;
+}
+
+/// <summary>Walks up from the base directory looking for a path made of the parts given
+/// (each may be ".."). Null when nothing matches before the drive root.</summary>
+static string? FindByWalkingUp(params string[] parts)
+{
+    var directory = new DirectoryInfo(AppContext.BaseDirectory);
+    while (directory is not null)
+    {
+        var candidate = Path.GetFullPath(Path.Combine(directory.FullName, Path.Combine(parts)));
+        if (File.Exists(candidate)) return candidate;
+        directory = directory.Parent;
+    }
+    return null;
+}
 
 static IResult LoginPage(HttpContext context, IAntiforgery antiforgery, Store store, string returnUrl, string? error)
 {

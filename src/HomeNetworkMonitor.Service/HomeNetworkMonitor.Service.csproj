@@ -13,17 +13,13 @@
   </ItemGroup>
 
   <!--
-    The dashboard shell and its assets. wwwroot/ is copied next to the executable so the static
-    file middleware (which resolves from AppContext.BaseDirectory) finds it whether the app runs
-    from `dotnet run`, a published folder, or the installed service. The SDK already includes
-    wwwroot/** as Content by default; this only sets where it goes.
+    The dashboard front end ships from the HomeNetworkMonitor.Dashboard RCL as static web assets
+    (they land in this project's wwwroot root at build and publish time). The service also writes
+    its runtime config - _dashboard.js - next to them at start-up; see DashboardConfig.
   -->
   <ItemGroup>
-    <Content Update="wwwroot\**" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
-  </ItemGroup>
-
-  <ItemGroup>
     <ProjectReference Include="..\HomeNetworkMonitor.Core\HomeNetworkMonitor.Core.csproj" />
+    <ProjectReference Include="..\HomeNetworkMonitor.Dashboard\HomeNetworkMonitor.Dashboard.csproj" />
     <ProjectReference Include="..\HomeNetworkMonitor.Store\HomeNetworkMonitor.Store.csproj" />
     <ProjectReference Include="..\HomeNetworkMonitor.Ingest\HomeNetworkMonitor.Ingest.csproj" />
     <InternalsVisibleTo Include="HomeNetworkMonitor.Tests" />

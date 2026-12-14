@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Activity · {{TITLE}}</title>
-<link rel="stylesheet" href="/css/dashboard.css">
+<link rel="stylesheet" href="__STATIC__/css/dashboard.css">
 </head>
 <body>
 <header class="top">
@@ -22,7 +22,7 @@
   </nav>
   <div class="top-right">
     <span class="live-dot" id="live-dot" title="live"></span>
-    <button class="eye" id="btn-ips" title="Show IPs and MACs (admin only)">
+    <button class="eye" id="btn-ips" title="Show IPs and MACs (admin only)" hidden>
       <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
     </button>
     <form method="post" action="/logout" class="logout-form">
@@ -168,9 +168,10 @@
   <div class="ip-list" id="ip-list"></div>
 </div>
 
-<script src="/vendor/d3.min.js"></script>
-<script src="/vendor/topojson-client.min.js"></script>
-<script src="/map.js"></script>
-<script src="/js/dashboard.js"></script>
+<script src="__STATIC__/_dashboard.js"></script>
+<script src="__STATIC__/vendor/d3.min.js"></script>
+<script src="__STATIC__/vendor/topojson-client.min.js"></script>
+<script src="__STATIC__/map.js"></script>
+<script src="__STATIC__/js/dashboard.js"></script>
 </body>
 </html>

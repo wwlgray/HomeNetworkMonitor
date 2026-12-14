@@ -1,9 +1,18 @@
-/* Home Network Monitor dashboard. The page is a shell: every panel is filled from /api/stats.
-   The map engine (map.js) is unchanged from the threat-map front end - it just reads its assets
-   from /vendor and /flags now. The stats payload carries NO IPs and NO MACs: devices are keyed
-   by name, remote hosts by company and country. The eye button is the only way either address
-   leaves the service - it calls /api/devices/ips (admin only) on demand. */
+/* Home Network Monitor dashboard. The page is a shell: every panel is filled from the host's
+   stats endpoint. The map engine (map.js) reads its assets under the static prefix. The stats
+   payload carries NO IPs and NO MACs: devices are keyed by name, remote hosts by company and
+   country. The eye button is the only way either address leaves the host - it calls the
+   admin-only IPs endpoint on demand.
+
+   Where the endpoints live and who may use the eye button is the host's call, written into
+   window.HNM (the service writes _dashboard.js; the website's page writes an inline copy). */
 (() => {
+  const HNM = window.HNM || {};
+  const API = HNM.api || "";
+  const STATIC = HNM.static || "";
+  // Where "home" sits on the map. The host may say (window.HNM.home); otherwise the demo
+  // coordinates - Wakulla County's corner of Florida, invented, no real address.
+  const HOME = HNM.home || { lat: 28.3, lon: -81.6 };
   const $ = (s, r = document) => r.querySelector(s);
   const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   const fmt = d3.format(",");
@@ -13,12 +22,12 @@
   const clock = ts => new Date(ts * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
   const dayClock = ts => new Date(ts * 1000).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
   const place = e => [e.city, e.country].filter(Boolean).join(", ") || "Unknown";
-  const flag = cc => cc ? `<img class="flag" src="/flags/${esc(cc.toLowerCase())}.svg" alt="${esc(cc)}" width="18" height="13" onerror="this.replaceWith(document.createTextNode('${esc(cc)} '))">` : "";
+  const flag = cc => cc ? `<img class="flag" src="${STATIC}/flags/${esc(cc.toLowerCase())}.svg" alt="${esc(cc)}" width="18" height="13" onerror="this.replaceWith(document.createTextNode('${esc(cc)} '))">` : "";
   const shortOrg = o => (o || "").replace(/,? (Inc|LLC|Ltd|Limited|Corporation|Corp|PBC|B\.V|S\.A|GmbH|PTE\. LTD|Pte Ltd)\.?$/i, "").slice(0, 26);
 
   const S = {
     stats: null, window: "24h", lan: null,
-    mapReady: false, home: { lat: 28.3, lon: -81.6 },
+    mapReady: false, home: HOME,
     scrub: 1, // 1 = now, 0 = start of the window
     rateHistory: [], // per-fetch (down, up) samples for the WAN sparkline
     lastFetch: 0,
@@ -31,7 +40,7 @@
 
   async function fetchStats() {
     try {
-      const r = await fetch(`/api/stats?window=${S.window}${S.lan ? `&lan=${encodeURIComponent(S.lan)}` : ""}`);
+      const r = await fetch(`${API}/api/stats?window=${S.window}${S.lan ? `&lan=${encodeURIComponent(S.lan)}` : ""}`);
       if (!r.ok) return;
       S.stats = await r.json();
       S.lastFetch = Date.now();
@@ -328,7 +337,7 @@
     const list = $("#ip-list");
     list.innerHTML = `<div class="empty">Loading…</div>`;
     try {
-      const r = await fetch("/api/devices/ips");
+      const r = await fetch(`${API}/api/devices/ips`);
       if (!r.ok) { list.innerHTML = `<div class="empty">Not allowed (${r.status}).</div>`; return; }
       const devices = await r.json();
       list.innerHTML = devices.map(d => `<div class="ip-device">
@@ -371,6 +380,11 @@
   }
 
   // ------------------------------------------------------------------ boot
+  // The eye button is the only way IPs or MACs leave the host, so the host decides who sees it
+  // (window.HNM.admin). It starts hidden in the page; showing it here means a viewer the host
+  // did not mark as admin never gets the button, let alone the endpoint behind it.
+  if (HNM.admin) $("#btn-ips").hidden = false;
+
   window.addEventListener("resize", () => { if (S.stats) { renderChart(S.stats); if (S.mapReady) TMMap.reset(); } });
   fetchStats();
   initMap();

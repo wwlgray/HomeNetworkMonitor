@@ -1,12 +1,12 @@
 /* Home Network Monitor map engine: flat (zoom/pan) + 3D globe (drag/spin/zoom), packet particles, comets, radar.
    Usage: TMMap.init(...).then(() => { TMMap.setHome(h); TMMap.setLayer(layer); TMMap.live(kind, from, to); }) */
 (() => {
-  // The dashboard serves its vendor data at the site root (/vendor/...). An inline window.TM
-  // override is not an option here: the page's CSP is script-src 'self', which blocks inline
-  // scripts, so a fallback that points at /static 404s and the map never starts.
-  // No trailing slash: the fetches below join STATIC + "/vendor/...", and "/" + "/vendor/..."
-  // would be "//vendor/..." - a protocol-relative URL, which the CSP blocks.
-  const STATIC = "";
+  // The vendor data ships with this library and is served under the host's static prefix, which
+  // the host writes into window.HNM.static (the service writes it to _dashboard.js; the website's
+  // Razor page writes an inline copy). No trailing slash: the fetches below join STATIC +
+  // "/vendor/...", and "/" + "/vendor/..." would be "//vendor/..." - a protocol-relative URL,
+  // which the CSP blocks.
+  const STATIC = (window.HNM && window.HNM.static) || "";
   const M = {
     view: (() => { try { return localStorage.getItem("tm.view") || "flat"; } catch { return "flat"; } })(),
     k: 1, home: null, layer: { points: [], arcs: [], shade: null, labels: [] },

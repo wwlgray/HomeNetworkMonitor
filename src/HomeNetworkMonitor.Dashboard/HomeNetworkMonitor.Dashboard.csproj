@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk.Razor">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <RootNamespace>HomeNetworkMonitor.Dashboard</RootNamespace>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <!--
+    The dashboard front end: the page shell, the map engine, the styles, the vendor data and
+    the flags. Both hosts - the local service and the website - serve these from one place, so
+    the two can never drift. They are static web assets, not a Razor component library: the
+    front end is plain HTML and JavaScript with no server-side parts, so there are no components
+    to render. The RCL packaging is what makes them flow into both hosts' wwwroot roots.
+  -->
+
+</Project>
