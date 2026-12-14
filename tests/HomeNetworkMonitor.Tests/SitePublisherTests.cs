@@ -254,7 +254,7 @@ public class SitePublisherTests : IDisposable
         var snapshot = publisher.BuildSnapshot(_demo.SeededAt);
 
         var row = snapshot.Devices.Single(d => d.DeviceKey == DeviceKeys.For(_store, mac));
-        Assert.Equal((client.DownKbps + client.UpKbps) * 1000, row.RateBps);
+        Assert.Equal(Math.Round((client.DownKbps + client.UpKbps) * 1000), row.RateBps);
         Assert.NotNull(row.ConnType);
         Assert.NotNull(row.Vendor);
         Assert.Equal(client.Type, row.ConnType);

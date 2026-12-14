@@ -588,8 +588,8 @@ public sealed class SitePublisher : IDisposable
             Timeline = TimelineRows(since),
             Services = ServiceRows(since),
             Remotes = RemoteRows(since),
-            LiveUpBps = upBps,
-            LiveDownBps = downBps,
+            LiveUpBps = Math.Round(upBps),
+            LiveDownBps = Math.Round(downBps),
             RouterOk = state.Ok,
             RouterError = state.Error,
         };
@@ -893,8 +893,10 @@ public sealed class SitePublisher : IDisposable
                 Flows = moved?.Flows ?? 0,
                 Remotes = moved?.Remotes ?? 0,
                 Online = true,
-                // The router reports kbps; the page reads bits per second.
-                RateBps = (client.DownKbps + client.UpKbps) * 1000,
+                // The router reports kbps; the page reads bits per second. Whole bits: a float
+                // tail ("10700.000000000002") is noise, and a long digit run reads like a MAC to
+                // anything scanning the payload for one.
+                RateBps = Math.Round((client.DownKbps + client.UpKbps) * 1000),
                 ConnType = string.IsNullOrWhiteSpace(client.Type) ? null : client.Type,
             }));
         }
