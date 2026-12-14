@@ -148,7 +148,7 @@ public sealed class SitePublisher : IDisposable
 
     /// <summary>
     /// Normalises the configured URL into the push endpoint. Accepts a site root
-    /// (https://kuntrykreations.com) or the endpoint itself, and refuses anything that is not
+    /// (https://example.com) or the endpoint itself, and refuses anything that is not
     /// https - the signature proves who sent a push, not that nobody read it.
     /// </summary>
     internal static bool TrySiteUrl(string url, out string endpoint)

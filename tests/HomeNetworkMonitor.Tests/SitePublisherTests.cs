@@ -90,11 +90,11 @@ public class SitePublisherTests : IDisposable
     // ---------------------------------------------------------------- URL normalisation
 
     [Theory]
-    [InlineData("https://kuntrykreations.com", "https://kuntrykreations.com/api/network/push")]
-    [InlineData("https://kuntrykreations.com/", "https://kuntrykreations.com/api/network/push")]
-    [InlineData("https://kuntrykreations.com/api/network/push", "https://kuntrykreations.com/api/network/push")]
-    [InlineData("HTTPS://KuntryKreations.com", "https://kuntrykreations.com/api/network/push")]
-    [InlineData("https://kuntrykreations.com:8443", "https://kuntrykreations.com:8443/api/network/push")]
+    [InlineData("https://example.com", "https://example.com/api/network/push")]
+    [InlineData("https://example.com/", "https://example.com/api/network/push")]
+    [InlineData("https://example.com/api/network/push", "https://example.com/api/network/push")]
+    [InlineData("HTTPS://Example.com", "https://example.com/api/network/push")]
+    [InlineData("https://example.com:8443", "https://example.com:8443/api/network/push")]
     public void A_site_url_normalises_to_the_push_endpoint(string url, string expected)
     {
         Assert.True(SitePublisher.TrySiteUrl(url, out var endpoint));
@@ -102,10 +102,10 @@ public class SitePublisherTests : IDisposable
     }
 
     [Theory]
-    [InlineData("http://kuntrykreations.com")]   // not https: the signature proves who sent it, not that nobody read it
-    [InlineData("kuntrykreations.com")]          // not absolute
-    [InlineData("https://user:pass@kuntrykreations.com")] // credentials in a URL are a mistake
-    [InlineData("ftp://kuntrykreations.com")]
+    [InlineData("http://example.com")]   // not https: the signature proves who sent it, not that nobody read it
+    [InlineData("example.com")]          // not absolute
+    [InlineData("https://user:pass@example.com")] // credentials in a URL are a mistake
+    [InlineData("ftp://example.com")]
     public void A_url_that_is_not_https_is_refused(string url)
     {
         Assert.False(SitePublisher.TrySiteUrl(url, out _));
@@ -152,7 +152,7 @@ public class SitePublisherTests : IDisposable
     [Fact]
     public void An_invalid_url_leaves_pushing_off()
     {
-        _store.SetSetting(SettingsStore.SiteUrlKey, "http://kuntrykreations.com");
+        _store.SetSetting(SettingsStore.SiteUrlKey, "http://example.com");
         using var publisher = Publisher();
         publisher.ApplySettings();
         Assert.False(publisher.IsEnabled);
@@ -162,7 +162,7 @@ public class SitePublisherTests : IDisposable
     [Fact]
     public void A_valid_url_turns_pushing_on_and_generates_the_key_once()
     {
-        _store.SetSetting(SettingsStore.SiteUrlKey, "https://kuntrykreations.com");
+        _store.SetSetting(SettingsStore.SiteUrlKey, "https://example.com");
         using var publisher = Publisher();
         publisher.ApplySettings();
         Assert.True(publisher.IsEnabled);
@@ -362,7 +362,7 @@ public class SitePublisherTests : IDisposable
     public async Task The_addresses_push_goes_when_the_inventory_changes_and_waits_otherwise()
     {
         Seed();
-        _store.SetSetting(SettingsStore.SiteUrlKey, "https://kuntrykreations.com");
+        _store.SetSetting(SettingsStore.SiteUrlKey, "https://example.com");
         using var publisher = SeededPublisher();
         publisher.ApplySettings();
 
@@ -391,7 +391,7 @@ public class SitePublisherTests : IDisposable
     public async Task A_failed_addresses_push_is_retried_on_the_next_tick()
     {
         Seed();
-        _store.SetSetting(SettingsStore.SiteUrlKey, "https://kuntrykreations.com");
+        _store.SetSetting(SettingsStore.SiteUrlKey, "https://example.com");
         // The site accepts the rollup and the snapshot, then refuses the addresses.
         _site.Answer = request =>
         {
@@ -613,7 +613,7 @@ public class SitePublisherTests : IDisposable
             Content = new StringContent(JsonSerializer.Serialize(new PushResponse { HistoryRequests = [request] }),
                 Encoding.UTF8, "application/json"),
         };
-        _store.SetSetting(SettingsStore.SiteUrlKey, "https://kuntrykreations.com");
+        _store.SetSetting(SettingsStore.SiteUrlKey, "https://example.com");
 
         using var publisher = SeededPublisher();
         publisher.ApplySettings();
@@ -646,7 +646,7 @@ public class SitePublisherTests : IDisposable
         {
             Content = new StringContent("nope", Encoding.UTF8, "text/plain"),
         };
-        _store.SetSetting(SettingsStore.SiteUrlKey, "https://kuntrykreations.com");
+        _store.SetSetting(SettingsStore.SiteUrlKey, "https://example.com");
         using var publisher = Publisher();
         // ApplySettings turns pushing on; without it the tick has no URL and does nothing.
         publisher.ApplySettings();
@@ -668,7 +668,7 @@ public class SitePublisherTests : IDisposable
     public async Task A_successful_tick_counts_the_push_and_records_the_cadence()
     {
         Seed();
-        _store.SetSetting(SettingsStore.SiteUrlKey, "https://kuntrykreations.com");
+        _store.SetSetting(SettingsStore.SiteUrlKey, "https://example.com");
         using var publisher = SeededPublisher();
         publisher.ApplySettings();
 

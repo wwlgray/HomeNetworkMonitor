@@ -63,7 +63,7 @@ public static class SettingsStore
         new(TitleKey, "Page title", SettingKind.Text, "Display",
             "Shown in the browser tab and on the login page.", Default: "Home Network Monitor"),
         new(SiteUrlKey, "Website URL", SettingKind.Text, "Website",
-            "Where this service pushes snapshots, e.g. https://kuntrykreations.com. " +
+            "Where this service pushes snapshots, e.g. https://example.com. " +
             "Pushing stays off until this is set.", DependsOn: "peplink"),
         new(SitePushKey, "Push private key", SettingKind.Secret, "Website",
             "Generated on first run and never leaves this service. The website holds only the " +
