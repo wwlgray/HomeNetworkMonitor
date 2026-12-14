@@ -1,7 +1,6 @@
 using System.Text;
 using System.Text.Json;
 using HomeNetworkMonitor.Core;
-using HomeNetworkMonitor.Service;
 
 namespace HomeNetworkMonitor.Tests;
 

@@ -2,13 +2,16 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
-using HomeNetworkMonitor.Core;
 
-namespace HomeNetworkMonitor.Service;
+namespace HomeNetworkMonitor.Core;
 
 /// <summary>
 /// The signed push envelope: what the service POSTs to the website and what the website must
 /// verify before it stores anything.
+///
+/// It lives in Core, not in the service, because both sides need it: the service signs with it,
+/// and the website (KuntryTime) references Core to verify. Hand-copying it into the site would
+/// break the one thing that matters here - both sides agreeing on the exact bytes.
 ///
 /// The signature covers the envelope's own bytes - timestamp, nonce, kind, payload - with the
 /// service's ECDSA P-256 private key. The website holds only the public key, so it can verify
