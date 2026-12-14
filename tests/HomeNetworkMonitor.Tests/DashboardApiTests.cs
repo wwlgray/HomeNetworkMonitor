@@ -153,6 +153,35 @@ public class DashboardApiTests : IDisposable
     }
 
     [Fact]
+    public void Every_reported_client_is_online_and_the_gone_devices_are_returning()
+    {
+        using var h = Seed();
+        // Wait for the fake poller's first tick so the inventory reflects the fold.
+        var deadline = DateTime.UtcNow.AddSeconds(10);
+        while (h.Poller.Last.Wan.Count == 0 && DateTime.UtcNow < deadline)
+            Thread.Sleep(100);
+        var payload = DashboardApi.Stats(h.Store, h.Inventory, h.Live, h.Poller, "24h", null);
+
+        // The poller reports ten clients; every one of them must read online, and the two
+        // seed-only devices (never reported) must be the only offline ones.
+        var online = payload.Inventory.Count(d => d.Online);
+        var offline = payload.Inventory.Count(d => !d.Online);
+        Assert.Equal(10, online);
+        Assert.Equal(2, offline);
+
+        // Returning = seen again 1-7 days ago, first seen more than 7 days ago.
+        var now = DateTimeOffset.UtcNow;
+        var returning = payload.Inventory.Count(d =>
+        {
+            var last = DateTimeOffset.FromUnixTimeSeconds(d.LastSeen);
+            var first = DateTimeOffset.FromUnixTimeSeconds(d.FirstSeen);
+            return now - last >= TimeSpan.FromDays(1) && now - last < TimeSpan.FromDays(7)
+                && now - first > TimeSpan.FromDays(7);
+        });
+        Assert.Equal(2, returning);
+    }
+
+    [Fact]
     public void Device_rows_carry_names_only_the_ip_is_used_for_lookup_then_dropped()
     {
         using var h = Seed();

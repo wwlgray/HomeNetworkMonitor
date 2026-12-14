@@ -502,7 +502,7 @@ public sealed class Store : IDisposable
                         r.IsDBNull(2) ? null : r.GetString(2),
                         DateTimeOffset.Parse(r.GetString(3), null, System.Globalization.DateTimeStyles.RoundtripKind),
                         DateTimeOffset.Parse(r.GetString(4), null, System.Globalization.DateTimeStyles.RoundtripKind),
-                        r.GetInt64(0) > 0,
+                        !r.IsDBNull(5) && r.GetInt64(5) != 0,
                         r.IsDBNull(6) ? null : r.GetString(6),
                         r.IsDBNull(7) ? null : r.GetString(7)));
                 }

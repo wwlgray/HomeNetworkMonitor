@@ -141,6 +141,13 @@ if (demoMode)
     builder.Services.AddSingleton(demo);
     routerPoller.UseFake(() => demo.Poll());
     Console.WriteLine("Demo mode: synthetic data. This run writes only to its own data directory.");
+
+    // A demo database has no admin yet, and the login page says so. Seed a throwaway admin so the
+    // demo can be signed into. The password is the one the runbook tells you to type; it is a
+    // placeholder in a database that lives only in this run's data directory and is never used
+    // anywhere else. A database that already has an admin is left alone.
+    if (!store.AdminIsSet)
+        store.SetAdmin(AdminSetup.AdminUserName, PasswordHash.Hash(DemoData.DemoAdminPassword));
 }
 builder.Services.AddSingleton(routerPoller);
 

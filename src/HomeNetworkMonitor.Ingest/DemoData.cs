@@ -107,6 +107,12 @@ public sealed class DemoData : IDisposable
     /// routed anywhere; the Python demo used the same trick.</summary>
     public const string WanIp = "73.211.14.88";
 
+    /// <summary>The throwaway admin password demo mode seeds into a database that has no admin
+    /// yet, so the demo can be signed into. It is a placeholder in a database that lives only in
+    /// the demo run's data directory - never used anywhere else, and never a real credential.
+    /// The runbook tells you to type it.</summary>
+    public const string DemoAdminPassword = "demo-only-not-real-123";
+
     public DemoData(Database.Store store, TrafficAggregator traffic, LiveState live,
                     DeviceInventory inventory, EventStore events)
     {
@@ -146,30 +152,40 @@ public sealed class DemoData : IDisposable
     {
         var existing = _store.Query("SELECT COUNT(*) FROM traffic;", r => { r.Read(); return r.GetInt64(0); });
         if (existing > 0) return;
+        SeedDevices();
+        SeedRemotes();
+        SeedTraffic();
+        SeedEvents();
+    }
 
+    /// <summary>
+    /// Seeds the device inventory: ten fake devices, keyed by fake MACs, with staggered first
+    /// sightings. Two are genuinely "new" (first seen today) and the rest have been steady. Two
+    /// more are "returning" (first seen weeks ago, seen again a few days ago, gone since): they
+    /// are NOT in the poller's client list, so the poll's fold never touches their last_seen.
+    /// The timestamps are ISO-8601 round-trip ("O") strings, the same form every other writer of
+    /// these columns uses, because the dashboard reads them back as unix seconds.
+    /// </summary>
+    public void SeedDevices()
+    {
         var now = DateTimeOffset.UtcNow;
-        var nowSec = now.ToUnixTimeSeconds();
 
-        // Devices first: ten fake devices, keyed by fake MACs. Two of them are "new" (seen in
-        // the last day) and two are "returning" (gone for a week, back today) so the panels
-        // have something honest to show.
         for (var i = 0; i < Clients.Length; i++)
         {
             var (name, _, _, _) = Clients[i];
             var mac = DemoMac(i);
             var ip = DemoIp(i);
-            var firstSeen = now.AddDays(-(30 - i)); // staggered first sightings
-            var lastSeen = i is 6 or 8 ? now.AddHours(-2)          // new: seen today
-                         : i is 3 or 5 ? now.AddHours(-6)          // returning: back today
-                         : now.AddMinutes(-_random.Next(1, 120)); // steady: seen recently
-            var online = i != 1 && i != 4 && i != 9;               // a few offline
+            var firstSeen = i == 6 ? now.AddHours(-3)                        // new: first seen today
+                          : i == 8 ? now.AddHours(-6)                        // new: first seen today
+                          : now.AddDays(-(30 - i));                          // staggered first sightings
+            var lastSeen = i is 6 or 8 ? now.AddHours(-1)                    // new: seen recently
+                         : now.AddMinutes(-_random.Next(1, 120));            // steady: seen recently
             _store.Execute("""
                 INSERT INTO devices (mac, name, vendor, first_seen, last_seen, online)
-                VALUES (@mac, @name, @vendor, @first, @last, @online)
+                VALUES (@mac, @name, @vendor, @first, @last, 1)
                 """,
                 ("@mac", mac), ("@name", name), ("@vendor", DemoVendor(i)),
-                ("@first", firstSeen.ToString("O")), ("@last", lastSeen.ToString("O")),
-                ("@online", online ? 1 : 0));
+                ("@first", firstSeen.ToString("O")), ("@last", lastSeen.ToString("O")));
             _store.Execute("""
                 INSERT INTO device_ips (mac, ip, first_seen, last_seen) VALUES (@mac, @ip, @first, @last)
                 """,
@@ -177,8 +193,29 @@ public sealed class DemoData : IDisposable
                 ("@first", firstSeen.ToString("O")), ("@last", lastSeen.ToString("O")));
         }
 
-        // Remotes: the fake destinations with their fake geolocation, so the country/org/
-        // service breakdowns and the map have data without any mmdb lookup.
+        // Two devices outside the poller's client list: first seen weeks ago, seen again three
+        // days ago, gone since. The poller's fold never touches them, so they keep the last_seen
+        // written here and stay "returning" on the panel.
+        for (var i = 10; i <= 11; i++)
+        {
+            _store.Execute("""
+                INSERT INTO devices (mac, name, vendor, first_seen, last_seen, online)
+                VALUES (@mac, @name, @vendor, @first, @last, 0)
+                """,
+                ("@mac", DemoMac(i)), ("@name", i == 10 ? "Old-Tablet" : "Spare-Phone"),
+                ("@vendor", DemoVendor(i)),
+                ("@first", now.AddDays(-20).ToString("O")),
+                ("@last", now.AddDays(-3).ToString("O")));
+        }
+
+        // The fake router reports every client, so every client device is online.
+        _inventory.ApplyClients(Poll().Clients, now);
+    }
+
+    /// <summary>Seeds the fake destinations with their fake geolocation, so the country/org/
+    /// service breakdowns and the map have data without any mmdb lookup.</summary>
+    public void SeedRemotes()
+    {
         foreach (var (ip, _, _, _, _) in Destinations)
         {
             if (!Geo.TryGetValue(ip, out var geo)) continue;
@@ -190,11 +227,14 @@ public sealed class DemoData : IDisposable
                 ("@lat", geo.Lat), ("@lon", geo.Lon), ("@asn", (long)(_random.Next(1000, 65000))),
                 ("@org", geo.Org));
         }
+    }
 
-        // Traffic: 30 days of minute rows, then fold them into hourly and daily rows through
-        // the aggregator's own rollup, exactly as production would. 30 days of minutes at this
-        // density is ~430k rows; the import took seconds per million, so this is fine. The whole
-        // seed runs in one transaction: 430k individual inserts would otherwise take minutes.
+    /// <summary>Seeds 30 days of minute traffic and folds it into hourly and daily rows with the
+    /// production rollup.</summary>
+    public void SeedTraffic()
+    {
+        var now = DateTimeOffset.UtcNow;
+        var nowSec = now.ToUnixTimeSeconds();
         var weights = Destinations.Select(d => (double)d.Weight).ToArray();
         var totalWeight = weights.Sum();
         var deviceWeights = new double[] { 9.0, 3.0, 2.0, 1.5, 0.8, 0.6, 0.3, 0.5, 0.05, 0.02 };
@@ -247,8 +287,12 @@ public sealed class DemoData : IDisposable
         // cutoffs mirror IngestHost's hourly pass: everything older than 48h folds hourly,
         // everything whose day is complete folds daily.
         _traffic.Rollup(now, olderThan: TimeSpan.FromHours(48), dailyCutoff: TimeSpan.FromDays(7));
+    }
 
-        // A few events: firewall denies and router messages, spread over the last day.
+    /// <summary>Seeds a few firewall denies and router messages, spread over the last day.</summary>
+    public void SeedEvents()
+    {
+        var nowSec = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
         for (var i = 0; i < 40; i++)
         {
             var t = nowSec - _random.Next(0, 86400);
