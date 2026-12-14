@@ -248,7 +248,9 @@ public static class DashboardApi
         var router = poller.Last;
         // The inventory view for the devices table and the new/returning panel: names, vendors,
         // online state and first/last seen. No MACs - those are the eye button's alone.
-        var inventoryView = store.Devices().Select(d => new DeviceView
+        // Real devices only: a legacy stand-in (keyed by an IP, from the import) that no real
+        // device has claimed is history, not a device the router knows.
+        var inventoryView = store.Devices().Where(d => !Store.IsLegacyDeviceKey(d.Mac)).Select(d => new DeviceView
         {
             Name = d.Name,
             Vendor = d.Vendor,
@@ -347,6 +349,7 @@ public static class DashboardApi
     public static IResult MapIpEndpoint(Store store, HttpContext context)
     {
         var devices = store.Devices()
+            .Where(d => !Store.IsLegacyDeviceKey(d.Mac)) // the router's devices only, as on the devices list
             .Select(d => new IpDeviceView
             {
                 Mac = d.Mac,

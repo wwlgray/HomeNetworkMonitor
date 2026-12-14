@@ -480,7 +480,7 @@ public sealed class SitePublisher : IDisposable
                 DownKbps = state.DownKbps,
                 UpKbps = state.UpKbps,
             },
-            Devices = DeviceRows(since, online: true),
+            Devices = SnapshotDeviceRows(since, state),
             Orgs = OrgRows(since),
             Points = PointRows(since),
             Timeline = TimelineRows(since),
@@ -721,6 +721,52 @@ public sealed class SitePublisher : IDisposable
     /// both are dropped afterwards; what crosses is the name, the numbers, and the device_key, the
     /// opaque per-install key the site's reveal endpoint looks an address up by. A device with no
     /// name is not sent at all: an unnamed row would be an address by omission.</summary>
+    /// <summary>
+    /// The snapshot's device rows: who is online now, and who moved traffic in the window. Every
+    /// client on the router's active list is a row with <c>online = true</c> - that list is what
+    /// "Devices online" counts, on the site as at home - whether or not it moved traffic in the
+    /// last 30 seconds. A client with no name the guard trusts is sent under its vendor, or as
+    /// "Unnamed device": a label, never an address. Traffic rows for devices not on the list are
+    /// sent as before, with <c>online = false</c>.
+    /// </summary>
+    private IReadOnlyList<PushDevice> SnapshotDeviceRows(long since, RouterState state)
+    {
+        var traffic = DeviceRows(since, online: false).ToList();
+        if (!state.Ok) return traffic;
+
+        var vendors = _store.Devices()
+            .Where(d => !string.IsNullOrWhiteSpace(d.Vendor))
+            .ToDictionary(d => d.Mac, d => d.Vendor!, StringComparer.OrdinalIgnoreCase);
+        var trafficByKey = traffic
+            .Where(d => d.DeviceKey.Length > 0)
+            .GroupBy(d => d.DeviceKey)
+            .ToDictionary(g => g.Key, g => g.First());
+        var online = new List<PushDevice>();
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var client in state.Clients)
+        {
+            var mac = DeviceInventory.NormalizeMac(client.Mac);
+            if (mac is null) continue;
+            var key = DeviceKeys.For(_store, mac);
+            if (!seen.Add(key)) continue;
+            var name = (trafficByKey.TryGetValue(key, out var moved) ? moved.Name : null)
+                ?? _inventory.NameOf(client.Ip)
+                ?? (vendors.TryGetValue(mac, out var vendor) ? vendor : null)
+                ?? "Unnamed device";
+            online.Add(new PushDevice
+            {
+                DeviceKey = key,
+                Name = name.Trim(),
+                UpBytes = moved?.UpBytes ?? 0,
+                DownBytes = moved?.DownBytes ?? 0,
+                Flows = moved?.Flows ?? 0,
+                Remotes = moved?.Remotes ?? 0,
+                Online = true,
+            });
+        }
+        return [.. online, .. traffic.Where(d => !seen.Contains(d.DeviceKey))];
+    }
+
     private IReadOnlyList<PushDevice> DeviceRows(long since, long? until = null, bool? online = null)
     {
         var rows = _store.Query("SELECT lan, SUM(up) up, SUM(down) down, SUM(flows) flows, " +

@@ -550,12 +550,113 @@ public sealed class Store : IDisposable
             }, ("@mac", mac));
     }
 
-    /// <summary>The device with this IP as its most recent one, or null. For flow attribution.</summary>
+    /// <summary>The device with this IP as its most recent one, or null. For flow attribution.
+    /// A real device (MAC key) wins over a legacy stand-in keyed by the IP itself, whatever their
+    /// last-seen order: the stand-in only ever meant "whoever had this IP".</summary>
     public string? DeviceForIp(string? ip)
     {
         if (string.IsNullOrWhiteSpace(ip)) return null;
-        return Query("SELECT mac FROM device_ips WHERE ip = @ip ORDER BY last_seen DESC LIMIT 1;",
+        return Query("""
+            SELECT mac FROM device_ips WHERE ip = @ip
+            ORDER BY CASE WHEN mac = ip THEN 1 ELSE 0 END, last_seen DESC LIMIT 1;
+            """,
             r => r.Read() ? r.GetString(0) : null, ("@ip", ip));
+    }
+
+    /// <summary>
+    /// True for a legacy device key: the legacy import had no MACs, so it keyed each device by its
+    /// IPv4 address. Real keys are twelve hex digits with no dots, so a dot is the whole test.
+    /// </summary>
+    public static bool IsLegacyDeviceKey(string? key) =>
+        !string.IsNullOrEmpty(key) && key.Contains('.') &&
+        System.Net.IPAddress.TryParse(key, out var parsed) &&
+        parsed.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork;
+
+    /// <summary>
+    /// Folds the legacy stand-in for <paramref name="ip"/> (the device row keyed by the IP itself)
+    /// into the real device <paramref name="mac"/> now holding that IP: the owner's name, tags and
+    /// note carry over where the real device has none, first_seen becomes the earlier of the two,
+    /// the stand-in's IP history moves across, and the stand-in is deleted. This is the swap the
+    /// import promised: the owner's names survive the move from IP keys to MAC keys.
+    /// Returns false when there is no stand-in for the IP, or the MAC is itself a legacy key.
+    /// </summary>
+    public bool MergeLegacyDevice(string ip, string mac)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(ip);
+        ArgumentException.ThrowIfNullOrWhiteSpace(mac);
+        if (!IsLegacyDeviceKey(ip) || IsLegacyDeviceKey(mac) || string.Equals(ip, mac, StringComparison.OrdinalIgnoreCase))
+            return false;
+        var merged = false;
+        InTransaction(connection =>
+        {
+            long Scalar(string sql, params (string Name, object? Value)[] parameters)
+            {
+                using var command = connection.CreateCommand();
+                command.CommandText = sql;
+                Bind(command, parameters);
+                return Convert.ToInt64(command.ExecuteScalar());
+            }
+            void Run(string sql, params (string Name, object? Value)[] parameters)
+            {
+                using var command = connection.CreateCommand();
+                command.CommandText = sql;
+                Bind(command, parameters);
+                command.ExecuteNonQuery();
+            }
+
+            if (Scalar("SELECT COUNT(*) FROM devices WHERE mac = @legacy;", ("@legacy", ip)) == 0) return;
+            // The real device must exist before the stand-in's details can land on it.
+            if (Scalar("SELECT COUNT(*) FROM devices WHERE mac = @mac;", ("@mac", mac)) == 0) return;
+
+            Run("""
+                UPDATE devices SET
+                    name       = COALESCE(NULLIF(devices.name, ''), (SELECT NULLIF(name, '') FROM devices WHERE mac = @legacy)),
+                    tags       = COALESCE(NULLIF(devices.tags, ''), (SELECT NULLIF(tags, '') FROM devices WHERE mac = @legacy)),
+                    note       = COALESCE(NULLIF(devices.note, ''), (SELECT NULLIF(note, '') FROM devices WHERE mac = @legacy)),
+                    first_seen = MIN(devices.first_seen, (SELECT first_seen FROM devices WHERE mac = @legacy))
+                WHERE mac = @mac;
+                """, ("@legacy", ip), ("@mac", mac));
+            Run("""
+                INSERT INTO device_ips (mac, ip, first_seen, last_seen)
+                SELECT @mac, ip, first_seen, last_seen FROM device_ips WHERE mac = @legacy
+                ON CONFLICT(mac, ip) DO UPDATE SET
+                    first_seen = MIN(device_ips.first_seen, excluded.first_seen),
+                    last_seen  = MAX(device_ips.last_seen, excluded.last_seen);
+                """, ("@legacy", ip), ("@mac", mac));
+            Run("DELETE FROM device_ips WHERE mac = @legacy;", ("@legacy", ip));
+            Run("DELETE FROM devices WHERE mac = @legacy;", ("@legacy", ip));
+            merged = true;
+        });
+        return merged;
+    }
+
+    /// <summary>
+    /// Runs <see cref="MergeLegacyDevice"/> for every legacy stand-in whose IP a real device has
+    /// held: the real device that held it most recently takes it. Run once at start-up, so a
+    /// database imported before the first poll is put right without waiting for each IP to be
+    /// seen again. Returns how many stand-ins were merged.
+    /// </summary>
+    public int MergeLegacyDevices()
+    {
+        var pairs = Query("""
+            SELECT d.mac,
+                   (SELECT i.mac FROM device_ips i
+                    WHERE i.ip = d.mac AND i.mac <> d.mac
+                    ORDER BY i.last_seen DESC LIMIT 1) holder
+            FROM devices d;
+            """, r =>
+            {
+                var rows = new List<(string Legacy, string? Holder)>();
+                while (r.Read()) rows.Add((r.GetString(0), r.IsDBNull(1) ? null : r.GetString(1)));
+                return rows;
+            });
+        var merged = 0;
+        foreach (var (legacy, holder) in pairs)
+        {
+            if (holder is null || !IsLegacyDeviceKey(legacy) || IsLegacyDeviceKey(holder)) continue;
+            if (MergeLegacyDevice(legacy, holder)) merged++;
+        }
+        return merged;
     }
 
     // ---------------------------------------------------------------- push history

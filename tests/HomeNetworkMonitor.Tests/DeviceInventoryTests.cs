@@ -140,6 +140,98 @@ public class DeviceInventoryTests : IDisposable
         Assert.Null(DeviceInventory.NormalizeMac("zz:1B:63:AA:BB:CC"));
     }
 
+    /// <summary>A legacy stand-in as the import writes it: keyed by the IP, with its IP history.</summary>
+    private void LegacyDevice(string ip, string? name, DateTimeOffset first, DateTimeOffset last,
+                              string? tags = null, string? note = null)
+    {
+        _store.Execute("""
+            INSERT INTO devices (mac, name, first_seen, last_seen, online, tags, note)
+            VALUES (@ip, @name, @first, @last, 0, @tags, @note)
+            """, ("@ip", ip), ("@name", name), ("@first", first.ToString("O")), ("@last", last.ToString("O")),
+            ("@tags", tags), ("@note", note));
+        _store.Execute("INSERT INTO device_ips (mac, ip, first_seen, last_seen) VALUES (@ip, @ip, @first, @last)",
+            ("@ip", ip), ("@first", first.ToString("O")), ("@last", last.ToString("O")));
+    }
+
+    private int DeviceCount() => _store.Query("SELECT COUNT(*) FROM devices;", r => { r.Read(); return (int)r.GetInt64(0); });
+
+    [Fact]
+    public void A_legacy_device_is_folded_into_the_mac_the_router_reports_on_its_ip()
+    {
+        // The import keyed a named device by its IP; the first poll sees a MAC on that IP. The
+        // owner's name, tags, note and the earlier first-seen move to the real device, and the
+        // stand-in is gone - one device, not two.
+        LegacyDevice("192.0.2.10", "Office printer", T0.AddDays(-40), T0.AddDays(-1), tags: "office", note: "upstairs");
+        var inventory = new DeviceInventory(_store, SampleOui());
+
+        inventory.ApplyClients([Client("192.0.2.10", "02:00:5E:10:00:01", "PRN-123")], T0);
+
+        var devices = _store.Devices();
+        var device = Assert.Single(devices);
+        Assert.Equal("02005E100001", device.Mac);
+        Assert.Equal("Office printer", device.Name);
+        Assert.Equal("office", device.Tags);
+        Assert.Equal("upstairs", device.Note);
+        Assert.Equal(T0.AddDays(-40), device.FirstSeen);
+        Assert.True(device.Online);
+        Assert.Equal("Office printer", inventory.NameOf("192.0.2.10"));
+        Assert.Equal("02005E100001", _store.DeviceForIp("192.0.2.10"));
+        Assert.Single(_store.DeviceIps("02005E100001"));
+        Assert.Empty(_store.DeviceIps("192.0.2.10"));
+    }
+
+    [Fact]
+    public void A_name_the_owner_gave_the_real_device_is_kept_over_the_legacy_one()
+    {
+        var inventory = new DeviceInventory(_store, SampleOui());
+        inventory.ApplyClients([Client("192.0.2.11", "02:00:5E:10:00:02")], T0);
+        Assert.True(inventory.SetName("02005E100002", "Den TV"));
+        LegacyDevice("192.0.2.11", "Old name", T0.AddDays(-5), T0.AddDays(-2));
+
+        inventory.ApplyClients([Client("192.0.2.11", "02:00:5E:10:00:02")], T0.AddMinutes(1));
+
+        Assert.Equal("Den TV", Assert.Single(_store.Devices()).Name);
+    }
+
+    [Fact]
+    public void The_startup_pass_folds_every_legacy_device_a_real_device_has_held()
+    {
+        // Seen before the import (or while the poll was down): the IP history already says which
+        // real device held the legacy IP, so the start-up pass merges without waiting for a poll.
+        var inventory = new DeviceInventory(_store, SampleOui());
+        inventory.ApplyClients([Client("192.0.2.20", "02:00:5E:10:00:03"), Client("192.0.2.21", "02:00:5E:10:00:04")], T0);
+        LegacyDevice("192.0.2.20", "Kitchen tablet", T0.AddDays(-10), T0.AddDays(-1));
+        LegacyDevice("192.0.2.21", null, T0.AddDays(-9), T0.AddDays(-1));
+        LegacyDevice("192.0.2.99", "Gone for good", T0.AddDays(-30), T0.AddDays(-20)); // nobody holds this IP
+
+        Assert.Equal(2, _store.MergeLegacyDevices());
+        Assert.Equal(0, _store.MergeLegacyDevices()); // idempotent
+
+        Assert.Equal(3, DeviceCount()); // two real devices plus the unclaimed stand-in
+        Assert.Equal("Kitchen tablet", _store.Devices().Single(d => d.Mac == "02005E100003").Name);
+        Assert.Contains(_store.Devices(), d => d.Mac == "192.0.2.99");
+    }
+
+    [Theory]
+    [InlineData("192.0.2.10", true)]
+    [InlineData("02005E100001", false)]
+    [InlineData("AABBCCDDEEFF", false)]
+    [InlineData("", false)]
+    [InlineData(null, false)]
+    [InlineData("2001:db8::1", false)]
+    public void Legacy_keys_are_the_ipv4_ones(string? key, bool expected) =>
+        Assert.Equal(expected, Store.IsLegacyDeviceKey(key));
+
+    [Fact]
+    public void DeviceForIp_prefers_the_real_device_over_a_legacy_stand_in()
+    {
+        var inventory = new DeviceInventory(_store, SampleOui());
+        inventory.ApplyClients([Client("192.0.2.30", "02:00:5E:10:00:05")], T0);
+        // A stand-in written later than the sighting (a re-run import) must still lose.
+        LegacyDevice("192.0.2.30", null, T0, T0.AddHours(1));
+        Assert.Equal("02005E100005", _store.DeviceForIp("192.0.2.30"));
+    }
+
     [Fact]
     public void DeviceForIp_finds_the_device_that_had_the_ip_most_recently()
     {

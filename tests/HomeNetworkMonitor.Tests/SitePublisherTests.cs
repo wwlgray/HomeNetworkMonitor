@@ -199,6 +199,29 @@ public class SitePublisherTests : IDisposable
     // ---------------------------------------------------------------- the snapshot payload
 
     [Fact]
+    public void The_snapshot_marks_exactly_the_routers_active_clients_online()
+    {
+        // "Devices online" on the site counts the snapshot's online rows, so they must be the
+        // router's active client list - every client, named or not, traffic or not - and nothing
+        // else. Measured at a moment with no traffic in the window, so traffic cannot stand in.
+        Seed();
+        using var publisher = Publisher();
+        var clients = _poller.Last.Clients
+            .Select(c => DeviceInventory.NormalizeMac(c.Mac))
+            .Where(m => m is not null)
+            .Select(m => DeviceKeys.For(_store, m!))
+            .ToHashSet();
+        Assert.NotEmpty(clients);
+
+        var quiet = publisher.BuildSnapshot(_demo.SeededAt.AddDays(1), windowSeconds: 30);
+
+        var online = quiet.Devices.Where(d => d.Online is true).Select(d => d.DeviceKey).ToHashSet();
+        Assert.Equal(clients, online);
+        Assert.All(quiet.Devices, d => Assert.False(string.IsNullOrWhiteSpace(d.Name)));
+        Assert.Equal(quiet.Devices.Count, quiet.Devices.Select(d => d.DeviceKey).Distinct().Count());
+    }
+
+    [Fact]
     public void A_snapshot_carries_the_picture_and_never_a_LAN_address()
     {
         Seed();

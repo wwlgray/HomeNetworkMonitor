@@ -41,6 +41,9 @@ public sealed class DeviceInventory
             if (mac is null) continue;
             if (string.IsNullOrWhiteSpace(client.Ip)) continue;
             _store.TouchDevice(mac, client.Ip, now);
+            // A legacy stand-in keyed by this IP (the import had no MACs) is this device's past:
+            // fold it in, so the owner's name, tags and history land on the real device.
+            _store.MergeLegacyDevice(client.Ip, mac);
             var vendor = _oui.Lookup(client.Mac);
             if (vendor is not null) SetVendor(mac, vendor);
             seen.Add(mac);
