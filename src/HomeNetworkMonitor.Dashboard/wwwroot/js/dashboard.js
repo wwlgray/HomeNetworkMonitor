@@ -203,9 +203,12 @@
   }
 
   // ------------------------------------------------------------------ bars
-  function barRow(label, value, max, cls, sub) {
-    const pct = max > 0 ? Math.max(2, (value / max) * 100) : 2;
-    return `<div class="bar"><div class="lbl"><span class="nm">${label}</span><span class="vl">${value}</span></div>
+  // text is what the row shows on the right; value is the number the bar is drawn from. (They
+  // were one argument, and every caller passed the formatted text, so the width was NaN% and
+  // every bar drew full width.)
+  function barRow(label, text, value, max, cls, sub) {
+    const pct = max > 0 && Number.isFinite(value) ? Math.min(100, Math.max(2, (value / max) * 100)) : 2;
+    return `<div class="bar"><div class="lbl"><span class="nm">${label}</span><span class="vl">${text}</span></div>
       <div class="track"><div class="fill ${cls}" style="width:${pct}%"></div></div>
       ${sub ? `<div class="sub">${sub}</div>` : ""}</div>`;
   }
@@ -215,7 +218,7 @@
     const devs = (tr.devices || []).slice(0, 12);
     const devMax = d3.max(devs, d => d.up + d.down) || 1;
     $("#dev-bars").innerHTML = devs.length
-      ? devs.map(d => barRow(esc(d.name || "Unknown device"), bytes(d.up + d.down), devMax, "",
+      ? devs.map(d => barRow(esc(d.name || "Unknown device"), bytes(d.up + d.down), d.up + d.down, devMax, "",
           `${fmt(d.flows)} flows · ${d.remotes} host${d.remotes === 1 ? "" : "s"}`)).join("")
       : `<div class="empty">No devices talked in this window.</div>`;
     $("#devices-sub").textContent = `${devs.length} shown`;
@@ -233,15 +236,15 @@
       return age > 86400 && age < 7 * 86400 && d.first_seen < now - 7 * 86400;
     }).slice(0, 6);
     let html = "";
-    for (const d of news) html += barRow(esc(d.name || "Unknown device"), "new", 1, "green", `first seen ${ago(d.first_seen)}`);
-    for (const d of returning) html += barRow(esc(d.name || "Unknown device"), "returning", 1, "amber", `last seen ${ago(d.last_seen)}`);
+    for (const d of news) html += barRow(esc(d.name || "Unknown device"), "new", 1, 1, "green", `first seen ${ago(d.first_seen)}`);
+    for (const d of returning) html += barRow(esc(d.name || "Unknown device"), "returning", 1, 1, "amber", `last seen ${ago(d.last_seen)}`);
     $("#new-bars").innerHTML = html || `<div class="empty">Nothing new in the last 30 days.</div>`;
 
     // Companies
     const orgs = (tr.orgs || []).slice(0, 10);
     const orgMax = d3.max(orgs, o => o.up + o.down) || 1;
     $("#org-bars").innerHTML = orgs.length
-      ? orgs.map(o => barRow(flag(o.cc) + esc(shortOrg(o.org) || "Unknown"), bytes(o.up + o.down), orgMax, "",
+      ? orgs.map(o => barRow(flag(o.cc) + esc(shortOrg(o.org) || "Unknown"), bytes(o.up + o.down), o.up + o.down, orgMax, "",
           o.asn ? `AS${fmt(o.asn)}${o.ncc > 1 ? ` · ${o.ncc} countries` : ""}` : null)).join("")
       : `<div class="empty">No data.</div>`;
     $("#orgs-sub").textContent = `${orgs.length} shown`;
@@ -250,7 +253,7 @@
     const countries = (tr.countries || []).slice(0, 10);
     const cMax = d3.max(countries, c => c.up + c.down) || 1;
     $("#country-bars").innerHTML = countries.length
-      ? countries.map(c => barRow(flag(c.cc) + esc(c.country || c.cc), bytes(c.up + c.down), cMax, "magenta",
+      ? countries.map(c => barRow(flag(c.cc) + esc(c.country || c.cc), bytes(c.up + c.down), c.up + c.down, cMax, "magenta",
           `${c.remotes} host${c.remotes === 1 ? "" : "s"}`)).join("")
       : `<div class="empty">No geolocated traffic.</div>`;
     $("#countries-sub").textContent = `${countries.length} shown`;
@@ -259,7 +262,7 @@
     const svcs = (tr.services || []).slice(0, 10);
     const sMax = d3.max(svcs, s => s.up + s.down) || 1;
     $("#service-bars").innerHTML = svcs.length
-      ? svcs.map(s => barRow(esc(s.service || `${s.proto_name}/${s.rport || "*"}`), bytes(s.up + s.down), sMax, "amber",
+      ? svcs.map(s => barRow(esc(s.service || `${s.proto_name}/${s.rport || "*"}`), bytes(s.up + s.down), s.up + s.down, sMax, "amber",
           `${s.proto_name}${s.rport ? "/" + s.rport : ""} · ${s.devices} device${s.devices === 1 ? "" : "s"}`)).join("")
       : `<div class="empty">No data.</div>`;
     $("#services-sub").textContent = `${svcs.length} shown`;
@@ -268,7 +271,7 @@
     const remotes = (tr.remotes || []).slice(0, 10);
     const rMax = d3.max(remotes, r => r.up + r.down) || 1;
     $("#remote-bars").innerHTML = remotes.length
-      ? remotes.map(r => barRow(flag(r.cc) + esc(r.org || r.city || r.country || "Unknown host"), bytes(r.up + r.down), rMax, "",
+      ? remotes.map(r => barRow(flag(r.cc) + esc(r.org || r.city || r.country || "Unknown host"), bytes(r.up + r.down), r.up + r.down, rMax, "",
           [place(r), r.ports.length ? r.ports.slice(0, 4).join(", ") : null].filter(Boolean).join(" · "))).join("")
       : `<div class="empty">No data.</div>`;
     $("#remotes-sub").textContent = `${remotes.length} shown`;

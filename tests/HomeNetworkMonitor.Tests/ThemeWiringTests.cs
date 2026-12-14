@@ -90,6 +90,19 @@ public partial class ThemeWiringTests
     }
 
     [Fact]
+    public void The_front_end_writes_no_inline_event_handlers()
+    {
+        // The pages' CSP is script-src 'self': an inline onerror/onclick never runs. A flag with an
+        // inline fallback showed a broken image in every Top remote hosts row instead of its code.
+        var root = Wwwroot();
+        var files = new[] { "dashboard.html", "map.js" }.Select(f => Path.Combine(root, f))
+            .Concat(Directory.GetFiles(Path.Combine(root, "js"), "*.js"));
+        var inline = new Regex(@"\son(error|load|click|change|input|submit|mouse\w+|key\w+)\s*=", RegexOptions.IgnoreCase);
+        foreach (var file in files)
+            Assert.False(inline.IsMatch(File.ReadAllText(file)), $"{Path.GetFileName(file)} has an inline event handler");
+    }
+
+    [Fact]
     public void The_theme_settings_offer_exactly_the_themes()
     {
         var theme = SettingsStore.Find(SettingsStore.ThemeKey)!;
