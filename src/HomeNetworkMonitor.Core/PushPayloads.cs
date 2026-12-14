@@ -1,0 +1,296 @@
+using System.Text.Json;
+using System.Text.Json.Serialization;
+
+namespace HomeNetworkMonitor.Core;
+
+/// <summary>
+/// What the service sends the website, and what the website stores. The envelope (<c>PushEnvelope</c>)
+/// carries the kind, the timestamp, the nonce and the signature; this file is the payload inside it.
+///
+/// Three kinds, one endpoint:
+///   - <c>snapshot</c>: the picture of the network right now, every 30 seconds;
+///   - <c>rollup</c>: five minutes of totals, every five minutes, so the site keeps a history
+///     without keeping every snapshot;
+///   - <c>events</c>: firewall and syslog lines as they happen.
+///
+/// Plus <c>history</c>, which home uploads in answer to a request the site filed: the same rollup
+/// shape covering a range older than the site's retention.
+///
+/// The hard rule every payload here carries: NO MACs, and NO IPs except the ones that are already
+/// public or already shown on the page. Devices are named, remote hosts are companies and
+/// countries. The eye button is the only way an address leaves home, and it is not this channel.
+/// </summary>
+public static class PushKinds
+{
+    public const string Snapshot = "snapshot";
+    public const string Rollup = "rollup";
+    public const string Events = "events";
+    public const string History = "history";
+
+    /// <summary>The snapshot window the publisher reports: the numbers cover the last 30 seconds.</summary>
+    public const int SnapshotWindowSeconds = 30;
+
+    /// <summary>How much of one rollup a snapshot's window covers, in seconds.</summary>
+    public const int RollupWindowSeconds = 300;
+}
+
+/// <summary>
+/// One push's payload, as JSON text. The kind decides which of these the reader parses; the
+/// serialiser is the same one every payload here uses, so the bytes are stable.
+/// </summary>
+public static class PushPayloadJson
+{
+    public static readonly JsonSerializerOptions Options = new(JsonSerializerDefaults.Web)
+    {
+        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
+        WriteIndented = false,
+    };
+
+    public static string Write<T>(T payload) => JsonSerializer.Serialize(payload, Options);
+
+    public static T? Read<T>(string json) => JsonSerializer.Deserialize<T>(json, Options);
+}
+
+/// <summary>
+/// The snapshot payload: the network right now. Everything the live page draws comes from one of
+/// these, so a site that holds only the newest one still shows the whole picture.
+/// </summary>
+public sealed record SnapshotPush
+{
+    /// <summary>When the picture was taken.</summary>
+    [JsonPropertyName("taken_at")]
+    public required DateTimeOffset TakenAt { get; init; }
+
+    /// <summary>How many seconds the numbers behind it cover.</summary>
+    [JsonPropertyName("window_seconds")]
+    public required int WindowSeconds { get; init; }
+
+    /// <summary>Which backend produced the router part: "peplink", "unifi", "none".</summary>
+    [JsonPropertyName("router")]
+    public required string Router { get; init; }
+
+    public required SnapshotTotals Totals { get; init; }
+
+    /// <summary>WAN status and live rate, as the router reported them.</summary>
+    public required SnapshotRouter Router_ { get; init; }
+
+    /// <summary>Per-device rows, named. No IPs, no MACs.</summary>
+    public IReadOnlyList<PushDevice> Devices { get; init; } = [];
+
+    /// <summary>Where traffic went, by company and country. No remote addresses.</summary>
+    public IReadOnlyList<SnapshotOrg> Orgs { get; init; } = [];
+
+    /// <summary>Map points, rounded to one decimal place so a pin does not give away a house.</summary>
+    public IReadOnlyList<SnapshotPoint> Points { get; init; } = [];
+
+    /// <summary>The traffic curve for the window.</summary>
+    public IReadOnlyList<SnapshotBucket> Timeline { get; init; } = [];
+
+    /// <summary>Live rate in bits per second, split by direction.</summary>
+    [JsonPropertyName("live_up_bps")]
+    public double LiveUpBps { get; init; }
+
+    [JsonPropertyName("live_down_bps")]
+    public double LiveDownBps { get; init; }
+
+    /// <summary>Whether the router answered the poll this snapshot was built from.</summary>
+    public bool RouterOk { get; init; }
+
+    /// <summary>Why the poll failed, when it did. Shown on the page instead of a blank panel.</summary>
+    public string? RouterError { get; init; }
+}
+
+/// <summary>One five-minute rollup: the totals a snapshot carries, summed over the window.</summary>
+public sealed record RollupPush
+{
+    /// <summary>Start of the window, on a five-minute boundary.</summary>
+    [JsonPropertyName("window_start")]
+    public required DateTimeOffset WindowStart { get; init; }
+
+    [JsonPropertyName("window_seconds")]
+    public required int WindowSeconds { get; init; }
+
+    public required SnapshotTotals Totals { get; init; }
+
+    /// <summary>Per-device totals for the window, named. No IPs, no MACs.</summary>
+    public IReadOnlyList<PushDevice> Devices { get; init; } = [];
+
+    /// <summary>Per-company totals for the window.</summary>
+    public IReadOnlyList<SnapshotOrg> Orgs { get; init; } = [];
+
+    /// <summary>Which kind of data this is: a five-minute rollup, or an older range asked for
+    /// by the site. The site stores both in the same table; this says which it is.</summary>
+    [JsonPropertyName("source")]
+    public string Source { get; init; } = PushKinds.Rollup;
+}
+
+/// <summary>
+/// A batch of events. Bounded: a burst of firewall lines is capped, and the publisher says so in
+/// <see cref="Truncated"/> rather than sending thousands of rows in one push.
+/// </summary>
+public sealed record EventsPush
+{
+    public IReadOnlyList<SnapshotEvent> Events { get; init; } = [];
+
+    /// <summary>True when there were more events than this batch carries. The rest are lost -
+    /// the site is told, so it does not pretend to have them all.</summary>
+    public bool Truncated { get; init; }
+
+    /// <summary>How many events were dropped because of the cap.</summary>
+    public int Dropped { get; init; }
+}
+
+/// <summary>One event row, as the site stores it. The fields mirror the local events table, minus
+/// the addresses: <c>src</c> and <c>dst</c> stay home, and what leaves is the country, the company
+/// and the message.</summary>
+public sealed record SnapshotEvent
+{
+    [JsonPropertyName("t")]
+    public required DateTimeOffset When { get; init; }
+
+    [JsonPropertyName("kind")]
+    public required string Kind { get; init; }
+
+    public int? Severity { get; init; }
+    public string? Action { get; init; }
+    public string? Direction { get; init; }
+
+    /// <summary>The connection name the router reported, when it reported one.</summary>
+    public string? Conn { get; init; }
+
+    /// <summary>Protocol number, when the line carried one (TCP 6, UDP 17, ICMP 1).</summary>
+    public int? Proto { get; init; }
+
+    /// <summary>Source port, when the line carried one.</summary>
+    [JsonPropertyName("spt")]
+    public int? Spt { get; init; }
+
+    /// <summary>Destination port, when the line carried one.</summary>
+    public int? Dpt { get; init; }
+
+    /// <summary>Where it went, by country code. Never the address.</summary>
+    public string? Country { get; init; }
+
+    /// <summary>Where it went, by company.</summary>
+    public string? Org { get; init; }
+
+    public string? Message { get; init; }
+}
+
+/// <summary>One device's numbers for a window, as the site stores and shows it. The device is
+/// named, never addressed: <c>ip</c> and <c>mac</c> stay home. The eye button is the only way an
+/// address leaves the house, and it is not this channel.</summary>
+public sealed record PushDevice
+{
+    [JsonPropertyName("name")]
+    public string? Name { get; init; }
+
+    [JsonPropertyName("up_bytes")]
+    public required long UpBytes { get; init; }
+
+    [JsonPropertyName("down_bytes")]
+    public required long DownBytes { get; init; }
+
+    [JsonPropertyName("flows")]
+    public required long Flows { get; init; }
+
+    [JsonPropertyName("remotes")]
+    public required int Remotes { get; init; }
+
+    /// <summary>Online at the time of the snapshot. Rollups leave it null: a window has no
+    /// moment to be online at.</summary>
+    public bool? Online { get; init; }
+}
+
+/// <summary>One company's numbers for a window.</summary>
+public sealed record SnapshotOrg
+{
+    [JsonPropertyName("org")]
+    public required string Org { get; init; }
+
+    [JsonPropertyName("cc")]
+    public string? Country { get; init; }
+
+    [JsonPropertyName("up_bytes")]
+    public required long UpBytes { get; init; }
+
+    [JsonPropertyName("down_bytes")]
+    public required long DownBytes { get; init; }
+
+    [JsonPropertyName("flows")]
+    public required long Flows { get; init; }
+
+    [JsonPropertyName("remotes")]
+    public required int Remotes { get; init; }
+}
+
+/// <summary>One map pin. Rounded, because a pin at full precision is an address.</summary>
+public sealed record SnapshotPoint
+{
+    [JsonPropertyName("lat")]
+    public required double Lat { get; init; }
+
+    [JsonPropertyName("lon")]
+    public required double Lon { get; init; }
+
+    [JsonPropertyName("cc")]
+    public string? Country { get; init; }
+
+    [JsonPropertyName("city")]
+    public string? City { get; init; }
+
+    [JsonPropertyName("org")]
+    public string? Org { get; init; }
+
+    [JsonPropertyName("up_bytes")]
+    public required long UpBytes { get; init; }
+
+    [JsonPropertyName("down_bytes")]
+    public required long DownBytes { get; init; }
+
+    [JsonPropertyName("remotes")]
+    public required int Remotes { get; init; }
+}
+
+/// <summary>One point on the traffic curve.</summary>
+public sealed record SnapshotBucket
+{
+    [JsonPropertyName("t")]
+    public required long T { get; init; }
+
+    [JsonPropertyName("up_bytes")]
+    public required long UpBytes { get; init; }
+
+    [JsonPropertyName("down_bytes")]
+    public required long DownBytes { get; init; }
+}
+
+/// <summary>
+/// What a push's response may say back. The site answers with the history requests home has not
+/// filled yet: home only ever sends, so a request can only reach it inside an answer.
+/// </summary>
+public sealed record PushResponse
+{
+    /// <summary>Requests the site is waiting on, oldest first. Empty when it wants nothing.</summary>
+    [JsonPropertyName("history_requests")]
+    public IReadOnlyList<HistoryRequest> HistoryRequests { get; init; } = [];
+
+    /// <summary>True when the site took the push. Always true on a 2xx; kept so the shape is
+    /// explicit rather than implied.</summary>
+    [JsonPropertyName("accepted")]
+    public bool Accepted { get; init; } = true;
+}
+
+/// <summary>One history request: send the rollups covering this range.</summary>
+public sealed record HistoryRequest
+{
+    /// <summary>The site's identifier for the request, echoed back when the range is uploaded.</summary>
+    [JsonPropertyName("id")]
+    public required string Id { get; init; }
+
+    [JsonPropertyName("from")]
+    public required DateTimeOffset From { get; init; }
+
+    [JsonPropertyName("to")]
+    public required DateTimeOffset To { get; init; }
+}
