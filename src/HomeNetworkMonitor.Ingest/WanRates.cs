@@ -136,12 +136,16 @@ public sealed class SnmpWanCounters(string host, string community, int port = 16
                                     TimeSpan? timeout = null) : IWanCounterSource
 {
     private static readonly ObjectIdentifier IfPhysAddress = new("1.3.6.1.2.1.2.2.1.6");
+    private static readonly ObjectIdentifier IpAdEntIfIndex = new(WanInterfaceMap.IpAdEntIfIndexOid);
+    private static readonly ObjectIdentifier IfName = new(WanInterfaceMap.IfNameOid);
     private const string IfHcInOctets = "1.3.6.1.2.1.31.1.1.1.6";
     private const string IfHcOutOctets = "1.3.6.1.2.1.31.1.1.1.10";
     private static readonly TimeSpan Relearn = TimeSpan.FromMinutes(5);
 
     private readonly int _timeoutMs = (int)(timeout ?? TimeSpan.FromSeconds(3)).TotalMilliseconds;
     private Dictionary<string, int>? _ifIndexByMac;
+    private Dictionary<string, int> _ifIndexByIp = [];
+    private Dictionary<string, int> _ifIndexByName = [];
     private DateTimeOffset _learnedAt;
 
     public async Task<IReadOnlyDictionary<int, WanCounters>> ReadAsync(IReadOnlyList<WanStatus> wans,
@@ -156,10 +160,21 @@ public sealed class SnmpWanCounters(string host, string community, int port = 16
                 _timeoutMs, WalkMode.WithinSubtree), cancellation);
             _ifIndexByMac = WanInterfaceMap.FromIfPhysAddress(
                 table.Select(v => (v.Id.ToString(), v.Data is OctetString o ? o.GetRaw() : [])));
+            // The Peplink's status.wan.connection gives no MAC, so the WANs are also matched by
+            // their IP (IP-MIB's address table) and, last, by interface name.
+            var ips = new List<Variable>();
+            await Task.Run(() => Messenger.Walk(VersionCode.V2, endpoint, secret, IpAdEntIfIndex, ips,
+                _timeoutMs, WalkMode.WithinSubtree), cancellation);
+            _ifIndexByIp = WanInterfaceMap.FromIpAddrTable(
+                ips.Select(v => (v.Id.ToString(), v.Data is Integer32 i ? i.ToInt32() : -1)));
+            var names = new List<Variable>();
+            await Task.Run(() => Messenger.Walk(VersionCode.V2, endpoint, secret, IfName, names,
+                _timeoutMs, WalkMode.WithinSubtree), cancellation);
+            _ifIndexByName = WanInterfaceMap.FromIfName(names.Select(v => (v.Id.ToString(), v.Data.ToString())));
             _learnedAt = DateTimeOffset.UtcNow;
         }
 
-        var matched = WanInterfaceMap.Match(wans, _ifIndexByMac, unmatched);
+        var matched = WanInterfaceMap.Match(wans, _ifIndexByMac, unmatched, _ifIndexByIp, _ifIndexByName);
         if (matched.Count == 0) return new Dictionary<int, WanCounters>();
         var request = matched.Values
             .SelectMany(i => new[] { new Variable(new ObjectIdentifier($"{IfHcInOctets}.{i}")),
@@ -197,6 +212,43 @@ public sealed class SnmpWanCounters(string host, string community, int port = 16
 /// </summary>
 public static class WanInterfaceMap
 {
+    /// <summary>IP-MIB ipAdEntIfIndex: the row index is the address, the value its ifIndex.</summary>
+    public const string IpAdEntIfIndexOid = "1.3.6.1.2.1.4.20.1.2";
+
+    /// <summary>IF-MIB ifName.</summary>
+    public const string IfNameOid = "1.3.6.1.2.1.31.1.1.1.1";
+
+    /// <summary>Builds IP -> ifIndex from an ipAdEntIfIndex walk: the last four arcs of each OID
+    /// are the address.</summary>
+    public static Dictionary<string, int> FromIpAddrTable(IEnumerable<(string Oid, int IfIndex)> walk)
+    {
+        var map = new Dictionary<string, int>(StringComparer.Ordinal);
+        foreach (var (oid, ifIndex) in walk)
+        {
+            if (ifIndex <= 0 || !oid.StartsWith(IpAdEntIfIndexOid + ".", StringComparison.Ordinal)) continue;
+            var address = oid[(IpAdEntIfIndexOid.Length + 1)..];
+            if (System.Net.IPAddress.TryParse(address, out var ip) && ip.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork)
+                map[ip.ToString()] = ifIndex;
+        }
+        return map;
+    }
+
+    /// <summary>Builds name -> ifIndex from an ifName walk (names compared without case). A name
+    /// two interfaces share cannot pick one out and is dropped.</summary>
+    public static Dictionary<string, int> FromIfName(IEnumerable<(string Oid, string Name)> walk)
+    {
+        var map = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        var shared = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (oid, name) in walk)
+        {
+            var dot = oid.LastIndexOf('.');
+            if (dot < 0 || !int.TryParse(oid[(dot + 1)..], out var ifIndex) || string.IsNullOrWhiteSpace(name)) continue;
+            if (!map.TryAdd(name.Trim(), ifIndex)) shared.Add(name.Trim());
+        }
+        foreach (var name in shared) map.Remove(name);
+        return map;
+    }
+
     /// <summary>Builds MAC -> ifIndex from an <c>ifPhysAddress</c> walk (OID, raw bytes). An
     /// interface without a six-byte address (loopback, tunnels) is skipped; a MAC two interfaces
     /// share (a bridge and its port) is dropped, because it cannot pick one WAN out.</summary>
@@ -216,19 +268,31 @@ public static class WanInterfaceMap
         return seen;
     }
 
-    /// <summary>WAN id -> ifIndex for the WANs whose MAC is on an interface. A WAN with no MAC in
-    /// the router's answer, or one no interface carries, is named in <paramref name="unmatched"/>.</summary>
+    /// <summary>
+    /// WAN id -> ifIndex. Each WAN is matched by its MAC first, then by its IP (IP-MIB's address
+    /// table), then by an interface whose name is the WAN's name. A WAN none of them place is named
+    /// in <paramref name="unmatched"/> with what was tried.
+    /// </summary>
     public static Dictionary<int, int> Match(IReadOnlyList<WanStatus> wans, IReadOnlyDictionary<string, int> ifIndexByMac,
-                                             ICollection<string> unmatched)
+                                             ICollection<string> unmatched,
+                                             IReadOnlyDictionary<string, int>? ifIndexByIp = null,
+                                             IReadOnlyDictionary<string, int>? ifIndexByName = null)
     {
         var matched = new Dictionary<int, int>();
         foreach (var wan in wans)
         {
             if (wan.Enable == false) continue;
-            var mac = DeviceInventory.NormalizeMac(wan.Mac);
-            if (mac is null) { unmatched.Add($"WAN {wan.Id}: the router reported no MAC for it"); continue; }
-            if (ifIndexByMac.TryGetValue(mac, out var ifIndex)) matched[wan.Id] = ifIndex;
-            else unmatched.Add($"WAN {wan.Id}: no interface carries its MAC");
+            if (DeviceInventory.NormalizeMac(wan.Mac) is { } mac && ifIndexByMac.TryGetValue(mac, out var byMac))
+            { matched[wan.Id] = byMac; continue; }
+            if (ifIndexByIp is not null && !string.IsNullOrWhiteSpace(wan.Ip) && ifIndexByIp.TryGetValue(wan.Ip.Trim(), out var byIp))
+            { matched[wan.Id] = byIp; continue; }
+            if (ifIndexByName is not null && !string.IsNullOrWhiteSpace(wan.Name) && ifIndexByName.TryGetValue(wan.Name.Trim(), out var byName))
+            { matched[wan.Id] = byName; continue; }
+            var tried = new List<string>();
+            tried.Add(wan.Mac is null ? "the router reported no MAC" : "no interface carries its MAC");
+            tried.Add(string.IsNullOrWhiteSpace(wan.Ip) ? "no IP reported" : "no interface holds its IP");
+            tried.Add("no interface has its name");
+            unmatched.Add($"WAN {wan.Id}: {string.Join("; ", tried)}");
         }
         return matched;
     }

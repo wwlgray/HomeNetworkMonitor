@@ -91,6 +91,65 @@ public class WanRatesTests
         Assert.Contains(unmatched, u => u.StartsWith("WAN 3:") && u.Contains("no MAC"));
     }
 
+    [Fact]
+    public void The_ip_address_table_maps_each_address_to_its_interface()
+    {
+        var walk = new (string, int)[]
+        {
+            ("1.3.6.1.2.1.4.20.1.2.127.0.0.1", 1),
+            ("1.3.6.1.2.1.4.20.1.2.192.0.2.1", 4),      // the LAN side
+            ("1.3.6.1.2.1.4.20.1.2.198.51.100.23", 7),  // a WAN
+            ("1.3.6.1.2.1.4.20.1.2.203.0.113.9", 9),    // another WAN
+            ("1.3.6.1.2.1.4.20.1.2.not.an.ip.x", 3),
+            ("1.3.6.1.2.1.2.2.1.6.5", 5),               // a different table
+        };
+
+        var map = WanInterfaceMap.FromIpAddrTable(walk);
+
+        Assert.Equal(7, map["198.51.100.23"]);
+        Assert.Equal(9, map["203.0.113.9"]);
+        Assert.Equal(4, map["192.0.2.1"]);
+        Assert.Equal(4, map.Count); // loopback, LAN and the two WANs; the bad row and the other table are skipped
+        Assert.DoesNotContain(map.Keys, k => k.Contains("not"));
+    }
+
+    [Fact]
+    public void A_wan_with_no_mac_is_matched_by_its_ip_then_by_its_name()
+    {
+        // The Peplink reports no MAC for its WANs: Starlink and the cellular WAN are placed by the
+        // address each holds, a WAN with no address by an interface carrying its name.
+        var byMac = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase) { ["02005E005301"] = 2 };
+        var byIp = new Dictionary<string, int> { ["198.51.100.23"] = 7, ["203.0.113.9"] = 9 };
+        var byName = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase) { ["wan6"] = 12 };
+        var wans = new[]
+        {
+            new WanStatus { Id = 1, Name = "Cable", Mac = "02:00:5E:00:53:01", Ip = "198.51.100.23" }, // MAC wins
+            new WanStatus { Id = 2, Name = "Starlink", Ip = "198.51.100.23" },
+            new WanStatus { Id = 3, Name = "TMobile", Ip = "203.0.113.9" },
+            new WanStatus { Id = 6, Name = "WAN6" },
+            new WanStatus { Id = 7, Name = "Spare", Ip = "203.0.113.200" },
+        };
+        var unmatched = new List<string>();
+
+        var matched = WanInterfaceMap.Match(wans, byMac, unmatched, byIp, byName);
+
+        Assert.Equal(2, matched[1]);
+        Assert.Equal(7, matched[2]);
+        Assert.Equal(9, matched[3]);
+        Assert.Equal(12, matched[6]);
+        var reason = Assert.Single(unmatched);
+        Assert.StartsWith("WAN 7:", reason);
+        Assert.Contains("no interface holds its IP", reason);
+    }
+
+    [Fact]
+    public void Interface_names_two_interfaces_share_are_not_used()
+    {
+        var map = WanInterfaceMap.FromIfName([("1.3.6.1.2.1.31.1.1.1.1.3", "eth0"), ("1.3.6.1.2.1.31.1.1.1.1.4", "eth0"), ("1.3.6.1.2.1.31.1.1.1.1.5", "wan1")]);
+        Assert.False(map.ContainsKey("eth0"));
+        Assert.Equal(5, map["WAN1"]);
+    }
+
     // ---------------------------------------------------------------- the backend
 
     private sealed class FakeBackend(Func<RouterState> poll) : IRouterBackendOwner
