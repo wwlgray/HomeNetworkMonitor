@@ -141,8 +141,10 @@ public class SettingsStoreTests
             {
                 SettingKind.Choice => definition.Choices!.First(),
                 SettingKind.Bool => "1",
+                SettingKind.Secret => "generated-key-material",
                 _ => definition.Key.EndsWith("_address", StringComparison.Ordinal) ? "https://192.168.50.1"
                    : definition.Key.EndsWith("_port", StringComparison.Ordinal) ? "2055"
+                   : definition.Key.EndsWith("_url", StringComparison.Ordinal) ? "https://example.com"
                    : "192.168.50.1",
             };
             Assert.True(SettingsStore.Apply(store, definition, raw));

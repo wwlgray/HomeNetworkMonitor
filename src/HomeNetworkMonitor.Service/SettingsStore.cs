@@ -26,6 +26,12 @@ public static class SettingsStore
     public const string SyslogListenKey = "syslog_listen";
     public const string SyslogPortKey = "syslog_port";
 
+    // The website push (phase 3). Off until a site URL is set; the private key is generated on
+    // first run and never leaves the service database. The site holds only the public key.
+    public const string SiteUrlKey = "site_url";
+    public const string SitePushKey = "site_push_key";
+    public const string SitePublicKeyKey = "site_public_key";
+
     public static IReadOnlyList<SettingDefinition> Definitions { get; } =
     [
         new(RouterKey, "Router type", SettingKind.Choice, "Router",
@@ -56,6 +62,13 @@ public static class SettingsStore
             Default: "5514"),
         new(TitleKey, "Page title", SettingKind.Text, "Display",
             "Shown in the browser tab and on the login page.", Default: "Home Network Monitor"),
+        new(SiteUrlKey, "Website URL", SettingKind.Text, "Website",
+            "Where this service pushes snapshots, e.g. https://kuntrykreations.com. " +
+            "Pushing stays off until this is set.", DependsOn: "peplink"),
+        new(SitePushKey, "Push private key", SettingKind.Secret, "Website",
+            "Generated on first run and never leaves this service. The website holds only the " +
+            "public key, so it holds no secret. Leave blank to keep what is stored.",
+            DependsOn: "peplink"),
     ];
 
     public static SettingDefinition? Find(string key) =>
