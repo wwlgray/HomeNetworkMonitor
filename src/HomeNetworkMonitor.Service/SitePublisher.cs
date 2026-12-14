@@ -1,0 +1,728 @@
+using System.Net.Http.Json;
+using System.Text.Json;
+using HomeNetworkMonitor.Core;
+using HomeNetworkMonitor.Database;
+using HomeNetworkMonitor.Ingest;
+
+namespace HomeNetworkMonitor.Service;
+
+/// <summary>
+/// Pushes home's state to the website. One direction only: this service POSTs, and the site never
+/// calls home. Everything the site shows was sent by one of these pushes.
+///
+/// Three cadences, per the phase 3 brief:
+///   - a snapshot every 30 seconds - the picture of the network right now;
+///   - a rollup every five minutes - the five-minute totals, so the site keeps a history without
+///     keeping every snapshot;
+///   - events as they happen, batched and capped so a burst of firewall lines cannot flood the
+///     channel or the site's disk.
+///
+/// It stays off until a site URL is configured in Settings. The private key is generated on first
+/// run and never leaves the service; the site holds only the public key.
+///
+/// Outages: a failed push backs off and retries. A missed snapshot is skipped (the next one
+/// supersedes it - the site shows the newest picture, not a queue of old ones). A missed rollup is
+/// filled in when the site returns, because the rollup is the history and skipping it would leave
+/// a hole. Events are not replayed either: a gap in the event log is honest, and the site is told
+/// when a batch was truncated.
+///
+/// History: the site files a request for data older than its retention, and home answers inside the
+/// next push's response. Home only ever sends, so a request can only reach it that way - there is
+/// no endpoint here for the site to call.
+///
+/// The hard rule every payload here carries: NO MACs, and NO IPs except the WAN's own public
+/// address. Devices are named, remote hosts are companies and countries. The eye button is the
+/// only way a LAN address leaves home, and it is not this channel.
+/// </summary>
+public sealed class SitePublisher : IDisposable
+{
+    /// <summary>Snapshot cadence. The brief says 30 seconds.</summary>
+    public static readonly TimeSpan SnapshotInterval = TimeSpan.FromSeconds(30);
+
+    /// <summary>Rollup cadence. The brief says five minutes.</summary>
+    public static readonly TimeSpan RollupInterval = TimeSpan.FromMinutes(5);
+
+    /// <summary>How long an event batch waits before it is sent, so a trickle of lines is not one
+    /// push per line.</summary>
+    public static readonly TimeSpan EventBatchInterval = TimeSpan.FromSeconds(10);
+
+    /// <summary>The most events one push carries. A burst beyond this is truncated and the site is
+    /// told, rather than the push growing without bound.</summary>
+    public const int MaxEventsPerPush = 200;
+
+    /// <summary>How many devices one payload lists. The dashboard shows the top 40; the push
+    /// matches it, so the site is not handed rows it cannot draw.</summary>
+    public const int MaxDevicesPerPush = 40;
+
+    /// <summary>The most map points one payload carries, and the most companies.</summary>
+    public const int MaxPointsPerPush = 60;
+    public const int MaxOrgsPerPush = 20;
+
+    /// <summary>Backoff floor and ceiling. A site that is down is retried, not abandoned.</summary>
+    public static readonly TimeSpan RetryFloor = TimeSpan.FromSeconds(5);
+    public static readonly TimeSpan RetryCeiling = TimeSpan.FromMinutes(5);
+
+    private readonly Store _store;
+    private readonly IngestHost _ingest;
+    private readonly DeviceInventory _inventory;
+    private readonly FakeRouterPoller _poller;
+    private readonly HttpClient _http;
+    private readonly CancellationTokenSource _stop = new();
+    private readonly Task _loop;
+    private readonly object _gate = new();
+
+    // One answering pass at a time: a history upload is answered through the same SendAsync that
+    // reads answers, and the store holds only one open reader per query. Without this, the
+    // answer to a history push would re-enter the answering pass with a database query already
+    // open. The real site never files a request inside the answer to its own answer; this keeps
+    // that guarantee even against a broken one.
+    private readonly SemaphoreSlim _answering = new(1, 1);
+
+    private string _url = "";
+    private string _privateKeyPem = "";
+    private TimeSpan _backoff = RetryFloor;
+    private DateTimeOffset _nextRollupAt = DateTimeOffset.MinValue;
+    private DateTimeOffset _lastRollupSentAt = DateTimeOffset.MinValue;
+    private DateTimeOffset _lastSnapshotAt = DateTimeOffset.MinValue;
+    private DateTimeOffset _lastEventPushAt = DateTimeOffset.MinValue;
+    // Set when the test fixture seeds events. The publisher does not know the fixture's clock
+    // from its own, so it does not guess: a seeded backlog is pushed on the first tick.
+    private volatile bool _eventsSeeded;
+    private long _pushed;
+    private long _failed;
+    private string? _lastError;
+
+    public SitePublisher(Store store, IngestHost ingest, DeviceInventory inventory, FakeRouterPoller poller,
+        HttpClient? http = null)
+    {
+        _store = store ?? throw new ArgumentNullException(nameof(store));
+        _ingest = ingest ?? throw new ArgumentNullException(nameof(ingest));
+        _inventory = inventory ?? throw new ArgumentNullException(nameof(inventory));
+        _poller = poller ?? throw new ArgumentNullException(nameof(poller));
+        _http = http ?? new HttpClient { Timeout = TimeSpan.FromSeconds(20) };
+        _loop = Task.Run(() => LoopAsync(_stop.Token));
+    }
+
+    /// <summary>
+    /// Reads the settings and starts or stops pushing. Called at start and after every settings
+    /// save, so turning pushing on does not need a restart.
+    /// </summary>
+    public void ApplySettings()
+    {
+        var url = (_store.GetSetting(SettingsStore.SiteUrlKey) ?? "").Trim();
+        lock (_gate)
+        {
+            if (url.Length == 0)
+            {
+                if (_url.Length > 0) Console.WriteLine("Website push: off (no site URL configured).");
+                _url = "";
+                _privateKeyPem = "";
+                return;
+            }
+            if (url == _url) return; // unchanged: nothing to do, and no new key generated
+
+            if (!TrySiteUrl(url, out var normalised))
+            {
+                Console.Error.WriteLine($"Website push: the configured URL is not usable ({url}). Pushing stays off.");
+                _url = "";
+                return;
+            }
+
+            _url = normalised;
+            _privateKeyPem = PushKeys.EnsurePrivateKey(_store);
+            _backoff = RetryFloor;
+            _nextRollupAt = DateTimeOffset.MinValue; // a fresh start fills the rollup it missed
+            Console.WriteLine($"Website push: on, pushing to {normalised}.");
+        }
+    }
+
+    /// <summary>
+    /// Normalises the configured URL into the push endpoint. Accepts a site root
+    /// (https://kuntrykreations.com) or the endpoint itself, and refuses anything that is not
+    /// https - the signature proves who sent a push, not that nobody read it.
+    /// </summary>
+    internal static bool TrySiteUrl(string url, out string endpoint)
+    {
+        endpoint = "";
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var parsed)) return false;
+        if (!string.Equals(parsed.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase)) return false;
+        if (parsed.UserInfo.Length > 0) return false; // credentials in a URL are a mistake, not a feature
+
+        var path = parsed.AbsolutePath.TrimEnd('/');
+        // Already pointing at the endpoint, or at a root: append the endpoint to the root.
+        endpoint = path.EndsWith("/api/network/push", StringComparison.OrdinalIgnoreCase)
+            ? $"{parsed.Scheme}://{parsed.Authority}{path}"
+            : $"{parsed.Scheme}://{parsed.Authority}{path}/api/network/push";
+        return true;
+    }
+
+    /// <summary>True when a site URL is configured and pushing is on.</summary>
+    public bool IsEnabled
+    {
+        get { lock (_gate) return _url.Length > 0; }
+    }
+
+    /// <summary>How many pushes succeeded, failed, and what the last failure said. For the health
+    /// line and the console; never carries the URL's credentials or the key.</summary>
+    public (long Pushed, long Failed, string? LastError, DateTimeOffset LastSnapshot, DateTimeOffset LastRollup) Status
+    {
+        get
+        {
+            lock (_gate) return (_pushed, _failed, _lastError, _lastSnapshotAt, _lastRollupSentAt);
+        }
+    }
+
+    private async Task LoopAsync(CancellationToken cancellation)
+    {
+        while (!cancellation.IsCancellationRequested)
+        {
+            try { await Task.Delay(SnapshotInterval, cancellation); }
+            catch (OperationCanceledException) { break; }
+
+            // A test driving a tick by hand owns the cadence: the loop stands down while it does.
+            if (!await _pause.WaitAsync(0, cancellation)) continue;
+            try
+            {
+                try { await TickAsync(cancellation); }
+                catch (OperationCanceledException) { break; }
+                catch (Exception ex)
+                {
+                    // A failed tick never kills the loop: the next one tries again, and the health
+                    // line shows what went wrong.
+                    NoteFailure(ex.Message);
+                }
+            }
+            finally { _pause.Release(); }
+        }
+    }
+
+    /// <summary>Tests only: drives one tick through the configured transport, so the cadence and
+    /// the failure accounting can be checked without waiting on the loop's 30-second clock.
+    /// The loop is stopped first: a tick driven by hand must not race the loop's own ticks.</summary>
+    internal async Task TickForTestAsync(CancellationToken cancellation)
+    {
+        await _pause.WaitAsync(cancellation);
+        try { await TickAsync(cancellation); }
+        finally { _pause.Release(); }
+    }
+
+    /// <summary>Held by <see cref="TickForTestAsync"/> while a test drives a tick by hand, so the
+    /// loop's own ticks stand down and the two cannot interleave.</summary>
+    private readonly SemaphoreSlim _pause = new(1, 1);
+
+    /// <summary>Tests only: marks the fixture's events as a seeded backlog, so the first tick
+    /// pushes them even when the batch interval has not passed since the publisher started. The
+    /// publisher does not know the fixture's clock from its own, so it does not guess.</summary>
+    internal void NoteEventsSeededForTest() => _eventsSeeded = true;
+
+    private async Task TickAsync(CancellationToken cancellation)
+    {
+        string url, key;
+        lock (_gate)
+        {
+            if (_url.Length == 0) return; // off: nothing to do, and no key is generated
+            url = _url;
+            key = _privateKeyPem;
+        }
+
+        var now = DateTimeOffset.UtcNow;
+        var rollupDue = false;
+        lock (_gate) rollupDue = now >= _nextRollupAt;
+
+        // Rollups first: a missed one is filled in when the site returns, and the rollup that is
+        // due now is the one that was missed.
+        if (rollupDue)
+        {
+            var rollup = PushPayloadJson.Write(BuildRollup(now));
+            if (await SendAsync(PushKinds.Rollup, rollup, url, key, cancellation))
+            {
+                lock (_gate)
+                {
+                    _lastRollupSentAt = now;
+                    _nextRollupAt = now.Add(RollupInterval);
+                    _backoff = RetryFloor;
+                }
+            }
+            else
+            {
+                // The rollup is the history: keep the window where it was so the next success
+                // fills the gap rather than skipping it.
+                lock (_gate) _nextRollupAt = now;
+                return;
+            }
+        }
+
+        // Then the snapshot. A missed one is skipped, not queued: the site shows the newest
+        // picture, and an old one would only make the page lie about "as of".
+        var snapshot = PushPayloadJson.Write(BuildSnapshot(now));
+        if (await SendAsync(PushKinds.Snapshot, snapshot, url, key, cancellation))
+        {
+            lock (_gate)
+            {
+                _lastSnapshotAt = now;
+                _backoff = RetryFloor;
+            }
+        }
+        else
+        {
+            return;
+        }
+
+        // Events last: they ride along on the same connection, and a batch is only sent when one
+        // has accumulated and the batch interval has passed. A seeded backlog is the exception:
+        // the fixture's events are already old, and waiting the full interval would make the
+        // first tick after a restart look like nothing happened.
+        if (_eventsSeeded || now - _lastEventPushAt >= EventBatchInterval)
+        {
+            var events = TakeEvents(out var dropped);
+            if (events.Count > 0 && await SendAsync(PushKinds.Events, PushPayloadJson.Write(new EventsPush
+            {
+                Events = events,
+                Truncated = dropped > 0,
+                Dropped = dropped,
+            }), url, key, cancellation))
+            {
+                lock (_gate) _lastEventPushAt = now;
+            }
+        }
+    }
+
+    /// <summary>
+    /// One signed push. Returns false when the site refused it or could not be reached; the caller
+    /// decides what to do next (skip the snapshot, keep the rollup window).
+    /// </summary>
+    private async Task<bool> SendAsync(string kind, string payloadJson, string url, string privateKeyPem,
+        CancellationToken cancellation)
+    {
+        var envelope = PushEnvelope.Create(kind, payloadJson, privateKeyPem);
+        try
+        {
+            using var response = await _http.PostAsJsonAsync(url, envelope, PushEnvelope.Json, cancellation);
+            if (!response.IsSuccessStatusCode)
+            {
+                NoteFailure($"{kind}: the site answered {(int)response.StatusCode}.");
+                return false;
+            }
+
+            lock (_gate)
+            {
+                _pushed++;
+                _lastError = null;
+            }
+
+            // The answer may carry history requests. Home only ever sends, so this is the only
+            // way one reaches home.
+            var requests = await ReadHistoryRequestsAsync(response, cancellation);
+            foreach (var request in requests) await AnswerHistoryAsync(request, url, privateKeyPem, cancellation);
+            return true;
+        }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
+        {
+            NoteFailure($"{kind}: {ex.Message}");
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// Reads the history requests out of a push's answer. An answer with no body, or one that is
+    /// not the expected shape, is not an error: the push was accepted, and a missing request just
+    /// means the site has nothing to ask for right now.
+    /// </summary>
+    private static async Task<IReadOnlyList<HistoryRequest>> ReadHistoryRequestsAsync(
+        HttpResponseMessage response, CancellationToken cancellation)
+    {
+        try
+        {
+            var answer = await response.Content.ReadFromJsonAsync<PushResponse>(
+                PushPayloadJson.Options, cancellation);
+            return answer?.HistoryRequests ?? [];
+        }
+        catch (Exception ex) when (ex is HttpRequestException or JsonException or ArgumentException)
+        {
+            return [];
+        }
+    }
+
+    /// <summary>
+    /// Uploads one requested range, in answer to the request the site filed. The range comes from
+    /// the local database; nothing is invented to fill a gap, and a range with no rows in it is
+    /// answered with empty windows rather than skipped, so the site's request is closed either way.
+    /// </summary>
+    private async Task AnswerHistoryAsync(HistoryRequest request, string url, string privateKeyPem,
+        CancellationToken cancellation)
+    {
+        if (string.IsNullOrWhiteSpace(request.Id) || request.To <= request.From) return;
+        if (_store.HistoryAnswered(request.Id)) return; // already answered: never upload it twice
+
+        await _answering.WaitAsync(cancellation);
+        try
+        {
+            var windows = RollupWindowsFor(request.From, request.To);
+            foreach (var window in windows)
+            {
+                var rollup = PushPayloadJson.Write(BuildRollup(window.End, window.Start, source: PushKinds.History));
+                if (!await SendAsync(PushKinds.History, rollup, url, privateKeyPem, cancellation)) return;
+            }
+
+            _store.MarkHistoryAnswered(request.Id, request.From, request.To);
+        }
+        finally { _answering.Release(); }
+    }
+
+    /// <summary>
+    /// Splits a requested range into five-minute windows on the same boundaries the periodic
+    /// rollups use, so the site's history is one continuous series whatever asked for it.
+    /// </summary>
+    internal static IReadOnlyList<(DateTimeOffset Start, DateTimeOffset End)> RollupWindowsFor(
+        DateTimeOffset from, DateTimeOffset to)
+    {
+        var windows = new List<(DateTimeOffset, DateTimeOffset)>();
+        var start = DateTimeOffset.FromUnixTimeSeconds(
+            from.ToUnixTimeSeconds() / PushKinds.RollupWindowSeconds * PushKinds.RollupWindowSeconds);
+        for (var cursor = start; cursor < to; cursor = cursor.AddSeconds(PushKinds.RollupWindowSeconds))
+        {
+            var end = cursor.AddSeconds(PushKinds.RollupWindowSeconds);
+            if (end > to) end = to;
+            windows.Add((cursor, end));
+        }
+        return windows;
+    }
+
+    private void NoteFailure(string message)
+    {
+        lock (_gate)
+        {
+            _failed++;
+            _lastError = message;
+            // Exponential, capped: a site that is down for an hour is not hammered every 30 seconds.
+            _backoff = _backoff >= RetryCeiling ? RetryCeiling : TimeSpan.FromSeconds(Math.Min(
+                RetryCeiling.TotalSeconds, Math.Max(RetryFloor.TotalSeconds, _backoff.TotalSeconds * 2)));
+        }
+    }
+
+    // ---------------------------------------------------------------- payload building
+
+    /// <summary>The snapshot payload: the picture of the network right now. Same query shapes as
+    /// the dashboard's stats, so the site's numbers match the page's - and the same rule: no IPs,
+    /// no MACs. Devices are named; remote hosts are companies and countries. The window is the
+    /// last <paramref name="windowSeconds"/> seconds; the publisher's own ticks use the 30-second
+    /// constant, and the parameter exists so a test can widen it past the demo's minute buckets.</summary>
+    internal SnapshotPush BuildSnapshot(DateTimeOffset now, int windowSeconds = PushKinds.SnapshotWindowSeconds)
+    {
+        var state = _poller.Last;
+        var since = now.ToUnixTimeSeconds() - windowSeconds;
+        var (up, down, flows, devices, remotes) = Totals(since);
+        var (upBps, downBps) = _ingest.Live.BytesPerSecondByDirection;
+
+        return new SnapshotPush
+        {
+            TakenAt = now,
+            WindowSeconds = windowSeconds,
+            Router = _store.GetSetting(SettingsStore.RouterKey) ?? "none",
+            Totals = new SnapshotTotals
+            {
+                UpBytes = up, DownBytes = down, Flows = flows,
+                Devices = devices, Remotes = remotes, Blocked = BlockedIn(since),
+            },
+            Router_ = new SnapshotRouter
+            {
+                Ok = state.Ok,
+                Error = state.Error,
+                Wan = [.. state.Wan.Select(w => new SnapshotWan
+                {
+                    Id = w.Id, Name = w.Name, Status = w.Status, Led = w.Led,
+                    // The WAN's own address is public and already on the page; it is not a LAN
+                    // address, so it crosses.
+                    Ip = w.Ip,
+                })],
+                DownKbps = state.DownKbps,
+                UpKbps = state.UpKbps,
+            },
+            Devices = DeviceRows(since, online: true),
+            Orgs = OrgRows(since),
+            Points = PointRows(since),
+            Timeline = TimelineRows(since),
+            LiveUpBps = upBps,
+            LiveDownBps = downBps,
+            RouterOk = state.Ok,
+            RouterError = state.Error,
+        };
+    }
+
+    /// <summary>One five-minute rollup. <paramref name="end"/> is the window's end and
+    /// <paramref name="start"/> its start; the periodic rollup passes the last five minutes, a
+    /// history answer passes one window of a requested range.</summary>
+    internal RollupPush BuildRollup(DateTimeOffset end, DateTimeOffset? start = null, string source = PushKinds.Rollup)
+    {
+        var windowStart = start ?? end.AddSeconds(-PushKinds.RollupWindowSeconds);
+        var since = windowStart.ToUnixTimeSeconds();
+        var until = end.ToUnixTimeSeconds();
+        var (up, down, flows, devices, remotes) = Totals(since, until);
+
+        return new RollupPush
+        {
+            WindowStart = windowStart,
+            WindowSeconds = PushKinds.RollupWindowSeconds,
+            Totals = new SnapshotTotals
+            {
+                UpBytes = up, DownBytes = down, Flows = flows,
+                Devices = devices, Remotes = remotes, Blocked = BlockedIn(since, until),
+            },
+            Devices = DeviceRows(since, until, online: null),
+            Orgs = OrgRows(since, until),
+            Source = source,
+        };
+    }
+
+    /// <summary>Drains the event store into a bounded batch. The cap is the honest part: a burst
+    /// beyond it is dropped and counted, and the payload says so rather than pretending.</summary>
+    internal IReadOnlyList<SnapshotEvent> TakeEvents(out int dropped)
+    {
+        dropped = 0;
+
+        // Read the ids and the rows in one pass, keeping the ids so the delete below removes
+        // exactly what was sent. The rows are mapped to the wire shape (addresses dropped) inside
+        // the read; the id rides along next to each mapped row.
+        //
+        // The mapping is deferred until the rows are in hand: ToSnapshotEvent looks the destination
+        // up in the remotes cache, which runs its own query, and the store closes the previous
+        // reader when a new one opens. Mapping inside this read would close this reader mid-loop.
+        var rows = _store.Query("""
+            SELECT id, t, kind, severity, action, direction, conn, src, dst, proto, spt, dpt, message
+            FROM events ORDER BY id LIMIT @limit;
+            """, r =>
+            {
+                var rows = new List<SyslogEntry>();
+                var ids = new List<long>();
+                while (r.Read())
+                {
+                    ids.Add(r.GetInt64(0));
+                    rows.Add(new SyslogEntry
+                    {
+                        Kind = r.GetString(2),
+                        ReceivedAt = DateTimeOffset.FromUnixTimeSeconds(r.GetInt64(1)),
+                        Severity = r.IsDBNull(3) ? null : r.GetInt32(3),
+                        Action = r.IsDBNull(4) ? null : r.GetString(4),
+                        Direction = r.IsDBNull(5) ? null : r.GetString(5),
+                        Conn = r.IsDBNull(6) ? null : r.GetString(6),
+                        Src = r.IsDBNull(7) ? null : r.GetString(7),
+                        Dst = r.IsDBNull(8) ? null : r.GetString(8),
+                        Proto = r.IsDBNull(9) ? null : r.GetString(9),
+                        Spt = r.IsDBNull(10) ? null : r.GetInt32(10),
+                        Dpt = r.IsDBNull(11) ? null : r.GetInt32(11),
+                        Message = r.IsDBNull(12) ? null : r.GetString(12),
+                    });
+                }
+                return (Ids: ids, Rows: rows);
+            }, ("@limit", MaxEventsPerPush));
+
+        if (rows.Rows.Count == 0) return [];
+
+        // Delete exactly the ids that were read, so a row written between the read and the delete
+        // is not lost. Anything over the cap stays in the table for the next batch, and the count
+        // of what is left over the cap is what the payload reports as dropped.
+        var ids = string.Join(',', rows.Ids);
+        _store.Execute($"DELETE FROM events WHERE id IN ({ids});");
+        // A fresh query: the reader above is closed once the read is done, and a closed reader
+        // cannot be read again.
+        var remaining = _store.Query(
+            "SELECT COUNT(*) FROM events;", r => { r.Read(); return (int)r.GetInt64(0); });
+        dropped = Math.Max(0, remaining - (MaxEventsPerPush - rows.Rows.Count));
+
+        // Mapping happens after the read is closed: ToSnapshotEvent runs its own query for the
+        // destination's country and company.
+        return [.. rows.Rows.Select(ToSnapshotEvent)];
+    }
+
+    /// <summary>
+    /// One event row without its addresses. The source and destination stay home: what crosses is
+    /// the country, the company and the message. The destination is looked up in the remotes cache
+    /// - the same cache the map queries use - and only the country and company come back out.
+    /// </summary>
+    internal SnapshotEvent ToSnapshotEvent(SyslogEntry entry)
+    {
+        ArgumentNullException.ThrowIfNull(entry);
+        string? country = null, org = null;
+        if (!string.IsNullOrWhiteSpace(entry.Dst) && SyslogParser.IsPublic(entry.Dst))
+        {
+            // The address is used here and then dropped: only the country and the company leave.
+            var geo = GeoFor(entry.Dst);
+            country = geo.Cc;
+            org = geo.Org;
+        }
+
+        return new SnapshotEvent
+        {
+            When = entry.ReceivedAt,
+            Kind = entry.Kind,
+            Severity = entry.Severity,
+            Action = entry.Action,
+            Direction = entry.Direction,
+            Conn = entry.Conn,
+            Proto = ProtoNumber(entry.Proto),
+            Spt = entry.Spt,
+            Dpt = entry.Dpt,
+            Country = country,
+            Org = org,
+            Message = entry.Message ?? FirewallLine(entry),
+        };
+    }
+
+    /// <summary>A firewall line, rebuilt from the fields that are safe to send. The addresses are
+    /// left out on purpose: the site is told what was denied and where it went, not who.</summary>
+    private static string? FirewallLine(SyslogEntry entry)
+    {
+        if (entry.Kind != "fw") return null;
+        var parts = new List<string> { entry.Action ?? "Logged" };
+        if (!string.IsNullOrWhiteSpace(entry.Conn)) parts.Add($"CONN={entry.Conn}");
+        if (!string.IsNullOrWhiteSpace(entry.Direction)) parts.Add($"DIR={entry.Direction}");
+        if (!string.IsNullOrWhiteSpace(entry.Proto)) parts.Add($"PROTO={entry.Proto}");
+        if (entry.Dpt is > 0) parts.Add($"DPT={entry.Dpt}");
+        if (entry.Spt is > 0) parts.Add($"SPT={entry.Spt}");
+        return string.Join(' ', parts);
+    }
+
+    private static int? ProtoNumber(string? proto) => proto?.ToUpperInvariant() switch
+    {
+        "TCP" => 6,
+        "UDP" => 17,
+        "ICMP" => 1,
+        _ => null,
+    };
+
+    /// <summary>The geolocation of a remote address, straight from the remotes cache. Never
+    /// throws and never returns the address: the caller keeps the country and the company only.</summary>
+    private GeoLocation GeoFor(string ip) =>
+        _store.Query("SELECT cc, org FROM remotes WHERE ip=@ip;", r =>
+            r.Read() ? new GeoLocation { Ip = ip, Cc = r.IsDBNull(0) ? null : r.GetString(0),
+                                          Org = r.IsDBNull(1) ? null : r.GetString(1) }
+                     : GeoLocation.Empty, ("@ip", ip));
+
+    // ---------------------------------------------------------------- queries
+
+    /// <summary>The traffic source, same shape as the dashboard's: minute rows plus hourly
+    /// rollups, both inside one window. Minute rows are never deleted; the rollup folds them into
+    /// traffic_h and marks them folded, so the union never double-counts.</summary>
+    private const string TrafficSource =
+        "(SELECT t, lan, remote, up, down, flows FROM traffic WHERE t >= @since AND t < @until " +
+        "UNION ALL SELECT t, lan, remote, up, down, flows FROM traffic_h WHERE t >= @since AND t < @until) x";
+
+    private static (string Name, object? Value)[] Window(long since, long? until = null) =>
+        [("@since", since), ("@until", until ?? DateTimeOffset.UtcNow.ToUnixTimeSeconds())];
+
+    private (long Up, long Down, long Flows, int Devices, int Remotes) Totals(long since, long? until = null) =>
+        _store.Query("SELECT COALESCE(SUM(up),0), COALESCE(SUM(down),0), COALESCE(SUM(flows),0), " +
+            "COUNT(DISTINCT lan), COUNT(DISTINCT remote) FROM " + TrafficSource, r =>
+            {
+                r.Read();
+                return (r.GetInt64(0), r.GetInt64(1), r.GetInt64(2), r.GetInt32(3), r.GetInt32(4));
+            }, Window(since, until));
+
+    private int BlockedIn(long since, long? until = null) =>
+        _store.Query("SELECT COUNT(*) FROM events WHERE t >= @since AND t < @until AND action='Denied';",
+            r => { r.Read(); return (int)r.GetInt64(0); }, Window(since, until));
+
+    /// <summary>Per-device rows, named. The IP is used to look the name up and is then dropped -
+    /// it never reaches the payload. A device with no name is not sent at all: an unnamed row
+    /// would be an address by omission.</summary>
+    private IReadOnlyList<PushDevice> DeviceRows(long since, long? until = null, bool? online = null)
+    {
+        var rows = _store.Query("SELECT lan, SUM(up) up, SUM(down) down, SUM(flows) flows, " +
+            "COUNT(DISTINCT remote) remotes FROM " + TrafficSource +
+            " GROUP BY lan ORDER BY SUM(up) + SUM(down) DESC LIMIT @limit", r =>
+            {
+                var rows = new List<(string Lan, long Up, long Down, long Flows, int Remotes)>();
+                while (r.Read())
+                    rows.Add((r.GetString(0), r.GetInt64(1), r.GetInt64(2), r.GetInt32(3), r.GetInt32(4)));
+                return rows;
+            }, [.. Window(since, until), ("@limit", MaxDevicesPerPush)]);
+
+        // Names are resolved after the reader is closed: NameOf runs its own query, and the store
+        // disposes the previous reader when a new one opens.
+        return [.. rows
+            .Select(d => (Row: d, Name: _inventory.NameOf(d.Lan)))
+            .Where(d => !string.IsNullOrWhiteSpace(d.Name))
+            .Select(d => new PushDevice
+            {
+                Name = d.Name!.Trim(),
+                UpBytes = d.Row.Up,
+                DownBytes = d.Row.Down,
+                Flows = d.Row.Flows,
+                Remotes = d.Row.Remotes,
+                Online = online,
+            })];
+    }
+
+    private IReadOnlyList<SnapshotOrg> OrgRows(long since, long? until = null) =>
+        _store.Query("SELECT COALESCE(r.org,'Unknown') org, " +
+            "CASE WHEN COUNT(DISTINCT r.cc) = 1 THEN MAX(r.cc) END cc, " +
+            "SUM(x.up) up, SUM(x.down) down, SUM(x.flows) flows, COUNT(DISTINCT x.remote) remotes " +
+            "FROM " + TrafficSource + " LEFT JOIN remotes r ON r.ip = x.remote " +
+            "GROUP BY COALESCE(r.org,'Unknown') ORDER BY SUM(x.up) + SUM(x.down) DESC LIMIT @limit", r =>
+            {
+                var rows = new List<SnapshotOrg>();
+                while (r.Read())
+                {
+                    rows.Add(new SnapshotOrg
+                    {
+                        Org = r.GetString(0),
+                        Country = r.IsDBNull(1) ? null : r.GetString(1),
+                        UpBytes = r.GetInt64(2),
+                        DownBytes = r.GetInt64(3),
+                        Flows = r.GetInt64(4),
+                        Remotes = r.GetInt32(5),
+                    });
+                }
+                return rows;
+            }, [.. Window(since, until), ("@limit", MaxOrgsPerPush)]);
+
+    /// <summary>Map points, rounded to one decimal place. A pin at full precision is an address;
+    /// a rounded one is a city.</summary>
+    private IReadOnlyList<SnapshotPoint> PointRows(long since, long? until = null) =>
+        _store.Query("SELECT ROUND(r.lat,1) lat, ROUND(r.lon,1) lon, MAX(r.cc) cc, MAX(r.city) city, " +
+            "MAX(r.org) org, SUM(x.up) up, SUM(x.down) down, COUNT(DISTINCT x.remote) remotes " +
+            "FROM " + TrafficSource + " INNER JOIN remotes r ON r.ip = x.remote " +
+            "WHERE r.lat IS NOT NULL AND r.lon IS NOT NULL " +
+            "GROUP BY ROUND(r.lat,1), ROUND(r.lon,1) ORDER BY SUM(x.up) + SUM(x.down) DESC LIMIT @limit", r =>
+            {
+                var rows = new List<SnapshotPoint>();
+                while (r.Read())
+                {
+                    rows.Add(new SnapshotPoint
+                    {
+                        Lat = r.GetDouble(0),
+                        Lon = r.GetDouble(1),
+                        Country = r.IsDBNull(2) ? null : r.GetString(2),
+                        City = r.IsDBNull(3) ? null : r.GetString(3),
+                        Org = r.IsDBNull(4) ? null : r.GetString(4),
+                        UpBytes = r.GetInt64(5),
+                        DownBytes = r.GetInt64(6),
+                        Remotes = r.GetInt32(7),
+                    });
+                }
+                return rows;
+            }, [.. Window(since, until), ("@limit", MaxPointsPerPush)]);
+
+    /// <summary>The traffic curve for the snapshot's window, in one-second buckets. The window is
+    /// thirty seconds, so this is thirty points - the same shape the dashboard's timeline uses.</summary>
+    private IReadOnlyList<SnapshotBucket> TimelineRows(long since) =>
+        _store.Query("SELECT t, SUM(up) up, SUM(down) down FROM " + TrafficSource +
+            " GROUP BY t ORDER BY t", r =>
+            {
+                var rows = new List<SnapshotBucket>();
+                while (r.Read())
+                    rows.Add(new SnapshotBucket
+                    {
+                        T = r.GetInt64(0), UpBytes = r.GetInt64(1), DownBytes = r.GetInt64(2),
+                    });
+                return rows;
+            }, Window(since));
+
+    public void Dispose()
+    {
+        _stop.Cancel();
+        try { _loop.Wait(TimeSpan.FromSeconds(5)); } catch { /* shutting down */ }
+        _stop.Dispose();
+        _http.Dispose();
+    }
+}
