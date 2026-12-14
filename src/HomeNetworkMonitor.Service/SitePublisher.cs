@@ -334,7 +334,7 @@ public sealed class SitePublisher : IDisposable
     /// decides what to do next (skip the snapshot, keep the rollup window).
     /// </summary>
     private async Task<bool> SendAsync(string kind, string payloadJson, string url, string privateKeyPem,
-        CancellationToken cancellation)
+        CancellationToken cancellation, bool answerRequests = true)
     {
         var envelope = PushEnvelope.Create(kind, payloadJson, privateKeyPem);
         try
@@ -354,9 +354,13 @@ public sealed class SitePublisher : IDisposable
             }
 
             // The answer may carry history requests. Home only ever sends, so this is the only
-            // way one reaches home.
-            var requests = await ReadHistoryRequestsAsync(response, cancellation);
-            foreach (var request in requests) await AnswerHistoryAsync(request, url, privateKeyPem, cancellation);
+            // way one reaches home. A push that is itself part of an answer does not answer
+            // again: the site lists the request until it is filled, so answering inside an answer
+            // would start the same request over, inside itself.
+            var answer = await ReadResponseAsync(response, cancellation);
+            lock (_gate) _siteAcceptsBackfill = answer.AcceptsBackfill;
+            if (answerRequests)
+                foreach (var request in answer.HistoryRequests) await AnswerHistoryAsync(request, url, privateKeyPem, cancellation);
             return true;
         }
         catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
@@ -371,20 +375,22 @@ public sealed class SitePublisher : IDisposable
     /// not the expected shape, is not an error: the push was accepted, and a missing request just
     /// means the site has nothing to ask for right now.
     /// </summary>
-    private static async Task<IReadOnlyList<HistoryRequest>> ReadHistoryRequestsAsync(
+    private static async Task<PushResponse> ReadResponseAsync(
         HttpResponseMessage response, CancellationToken cancellation)
     {
         try
         {
-            var answer = await response.Content.ReadFromJsonAsync<PushResponse>(
-                PushPayloadJson.Options, cancellation);
-            return answer?.HistoryRequests ?? [];
+            return await response.Content.ReadFromJsonAsync<PushResponse>(PushPayloadJson.Options, cancellation)
+                ?? new PushResponse();
         }
         catch (Exception ex) when (ex is HttpRequestException or JsonException or ArgumentException)
         {
-            return [];
+            return new PushResponse();
         }
     }
+
+    /// <summary>Whether the site's last answer said it takes backfill batches.</summary>
+    private bool _siteAcceptsBackfill;
 
     /// <summary>
     /// Uploads one requested range, in answer to the request the site filed. The range comes from
@@ -397,14 +403,39 @@ public sealed class SitePublisher : IDisposable
         if (string.IsNullOrWhiteSpace(request.Id) || request.To <= request.From) return;
         if (_store.HistoryAnswered(request.Id)) return; // already answered: never upload it twice
 
-        await _answering.WaitAsync(cancellation);
+        // One answer at a time; a request that arrives while one is running waits for the next
+        // push's answer (the site lists it until it is filled) rather than queueing here.
+        if (!await _answering.WaitAsync(0, cancellation)) return;
         try
         {
-            var windows = RollupWindowsFor(request.From, request.To);
-            foreach (var window in windows)
+            bool batches;
+            lock (_gate) batches = _siteAcceptsBackfill;
+            if (batches)
             {
-                var rollup = PushPayloadJson.Write(BuildRollup(window.End, window.Start, source: PushKinds.History));
-                if (!await SendAsync(PushKinds.History, rollup, url, privateKeyPem, cancellation)) return;
+                // Hourly windows, two days to a push: thirty days is fifteen pushes. The last
+                // chunk says so; the site fills the request only then.
+                var windows = RollupWindowsFor(request.From, request.To, PushKinds.BackfillWindowSeconds);
+                var chunks = windows.Chunk(PushKinds.BackfillWindowsPerPush).ToList();
+                for (var i = 0; i < chunks.Count; i++)
+                {
+                    var batch = new BackfillPush
+                    {
+                        RequestId = request.Id,
+                        Rollups = [.. chunks[i].Select(w => BuildRollup(w.End, w.Start, source: PushKinds.History))],
+                        Final = i == chunks.Count - 1,
+                    };
+                    if (!await SendAsync(PushKinds.Backfill, PushPayloadJson.Write(batch), url, privateKeyPem,
+                            cancellation, answerRequests: false)) return;
+                }
+            }
+            else
+            {
+                foreach (var window in RollupWindowsFor(request.From, request.To))
+                {
+                    var rollup = PushPayloadJson.Write(BuildRollup(window.End, window.Start, source: PushKinds.History));
+                    if (!await SendAsync(PushKinds.History, rollup, url, privateKeyPem, cancellation,
+                            answerRequests: false)) return;
+                }
             }
 
             _store.MarkHistoryAnswered(request.Id, request.From, request.To);
@@ -417,14 +448,13 @@ public sealed class SitePublisher : IDisposable
     /// rollups use, so the site's history is one continuous series whatever asked for it.
     /// </summary>
     internal static IReadOnlyList<(DateTimeOffset Start, DateTimeOffset End)> RollupWindowsFor(
-        DateTimeOffset from, DateTimeOffset to)
+        DateTimeOffset from, DateTimeOffset to, int stepSeconds = PushKinds.RollupWindowSeconds)
     {
         var windows = new List<(DateTimeOffset, DateTimeOffset)>();
-        var start = DateTimeOffset.FromUnixTimeSeconds(
-            from.ToUnixTimeSeconds() / PushKinds.RollupWindowSeconds * PushKinds.RollupWindowSeconds);
-        for (var cursor = start; cursor < to; cursor = cursor.AddSeconds(PushKinds.RollupWindowSeconds))
+        var start = DateTimeOffset.FromUnixTimeSeconds(from.ToUnixTimeSeconds() / stepSeconds * stepSeconds);
+        for (var cursor = start; cursor < to; cursor = cursor.AddSeconds(stepSeconds))
         {
-            var end = cursor.AddSeconds(PushKinds.RollupWindowSeconds);
+            var end = cursor.AddSeconds(stepSeconds);
             if (end > to) end = to;
             windows.Add((cursor, end));
         }
@@ -538,7 +568,9 @@ public sealed class SitePublisher : IDisposable
         return new RollupPush
         {
             WindowStart = windowStart,
-            WindowSeconds = PushKinds.RollupWindowSeconds,
+            // The window's real length: five minutes for the periodic rollup, an hour for a
+            // backfill window, less for the last window of a range that ends mid-window.
+            WindowSeconds = (int)Math.Max(1, (end - windowStart).TotalSeconds),
             Totals = new SnapshotTotals
             {
                 UpBytes = up, DownBytes = down, Flows = flows,

@@ -838,6 +838,52 @@ public class SitePublisherTests : IDisposable
     }
 
     [Fact]
+    public async Task A_site_that_takes_backfill_gets_thirty_days_in_hourly_chunks_once()
+    {
+        // Thirty days of history before the site's first rollup: hourly windows, 48 to a signed
+        // push, the last chunk marked final. Every answer - the backfill pushes' own included -
+        // lists the request again, as the real site does until it is filled; the publisher must
+        // neither answer inside its answer (that hung) nor upload the range twice.
+        Seed();
+        var to = DateTimeOffset.FromUnixTimeSeconds(_demo.SeededAt.ToUnixTimeSeconds() / 3600 * 3600);
+        var from = to.AddDays(-30);
+        var request = new HistoryRequest { Id = "gap-1", From = from, To = to };
+        _site.Answer = _ => new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent(JsonSerializer.Serialize(new PushResponse { HistoryRequests = [request], AcceptsBackfill = true }),
+                Encoding.UTF8, "application/json"),
+        };
+        _store.SetSetting(SettingsStore.SiteUrlKey, "https://example.com");
+        using var publisher = SeededPublisher();
+        publisher.ApplySettings();
+
+        var tick = publisher.TickForTestAsync(CancellationToken.None);
+        Assert.Same(tick, await Task.WhenAny(tick, Task.Delay(TimeSpan.FromSeconds(60)))); // no hang
+        await tick;
+        await publisher.TickForTestAsync(CancellationToken.None);
+
+        var backfill = _site.Received.Where(r => r.Kind == PushKinds.Backfill)
+            .Select(r => PushPayloadJson.Read<BackfillPush>(JsonNode.Parse(r.Body)!["payload"]!.GetValue<string>())!)
+            .ToList();
+        Assert.DoesNotContain(_site.Received, r => r.Kind == PushKinds.History); // batches, not one push per window
+        Assert.Equal(15, backfill.Count);                                          // 720 hours / 48
+        Assert.All(backfill, b => Assert.Equal("gap-1", b.RequestId));
+        Assert.Equal([.. Enumerable.Repeat(false, 14), true], backfill.Select(b => b.Final));
+        var windows = backfill.SelectMany(b => b.Rollups).ToList();
+        Assert.Equal(720, windows.Count);
+        Assert.All(windows, w =>
+        {
+            Assert.Equal(PushKinds.BackfillWindowSeconds, w.WindowSeconds);
+            Assert.Equal(PushKinds.History, w.Source);
+        });
+        Assert.Equal(from, windows[0].WindowStart);
+        Assert.Equal(to.AddHours(-1), windows[^1].WindowStart);
+        // The history is real: the seeded thirty days carry traffic in the old windows too.
+        Assert.True(windows.Where(w => w.WindowStart < to.AddDays(-14)).Sum(w => w.Totals.DownBytes) > 0);
+        Assert.True(_store.HistoryAnswered("gap-1"));
+    }
+
+    [Fact]
     public async Task A_push_that_fails_is_counted_and_the_last_error_shown()
     {
         _site.Answer = _ => new HttpResponseMessage(HttpStatusCode.InternalServerError)

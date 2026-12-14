@@ -34,6 +34,18 @@ public static class PushKinds
     public const string Addresses = "addresses";
     public const string History = "history";
 
+    /// <summary>A batch of history windows answering one request (see <see cref="BackfillPush"/>).
+    /// Sent only to a site that says it accepts it (<see cref="PushResponse.AcceptsBackfill"/>).</summary>
+    public const string Backfill = "backfill";
+
+    /// <summary>A backfill window: older history goes in hours, which is what the 7- and 30-day
+    /// views draw, and keeps thirty days to 720 windows.</summary>
+    public const int BackfillWindowSeconds = 3600;
+
+    /// <summary>The most windows one backfill push carries: two days of hours. Thirty days is 15
+    /// pushes, well inside the site's push rate limit.</summary>
+    public const int BackfillWindowsPerPush = 48;
+
     /// <summary>The snapshot window the publisher reports: the numbers cover the last 30 seconds.</summary>
     public const int SnapshotWindowSeconds = 30;
 
@@ -326,6 +338,29 @@ public sealed record PushResponse
     /// explicit rather than implied.</summary>
     [JsonPropertyName("accepted")]
     public bool Accepted { get; init; } = true;
+
+    /// <summary>True when the site takes <see cref="PushKinds.Backfill"/> batches. A site that does
+    /// not say so is answered window by window with <see cref="PushKinds.History"/> pushes.</summary>
+    [JsonPropertyName("accepts_backfill")]
+    public bool AcceptsBackfill { get; init; }
+}
+
+/// <summary>
+/// One chunk of a history request's answer: up to <see cref="PushKinds.BackfillWindowsPerPush"/>
+/// hourly windows, oldest first. The site stores each window under the "history" source, keyed by
+/// its start, so a chunk sent twice changes nothing. <see cref="Final"/> marks the chunk that
+/// completes the request: only then is it filled.
+/// </summary>
+public sealed record BackfillPush
+{
+    [JsonPropertyName("request_id")]
+    public required string RequestId { get; init; }
+
+    [JsonPropertyName("rollups")]
+    public IReadOnlyList<RollupPush> Rollups { get; init; } = [];
+
+    [JsonPropertyName("final")]
+    public bool Final { get; init; }
 }
 
 /// <summary>One history request: send the rollups covering this range.</summary>
