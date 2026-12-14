@@ -145,6 +145,14 @@ public sealed class DemoData : IDisposable
     // ---------------------------------------------------------------- seeding
 
     /// <summary>
+    /// The instant the seed ran. Tests that build a snapshot right after seeding measure their
+    /// window from this, not from their own now: a slow machine can spend seconds between the
+    /// seed and the build, and a window measured from the build's now can miss the newest row.
+    /// Zero until a seed has run.
+    /// </summary>
+    public DateTimeOffset SeededAt { get; private set; }
+
+    /// <summary>
     /// Seeds 30 days of history and the inventory. Idempotent: when the traffic table already
     /// holds rows the seed is skipped, so restarting the console run does not double the data.
     /// </summary>
@@ -152,6 +160,7 @@ public sealed class DemoData : IDisposable
     {
         var existing = _store.Query("SELECT COUNT(*) FROM traffic;", r => { r.Read(); return r.GetInt64(0); });
         if (existing > 0) return;
+        SeededAt = DateTimeOffset.UtcNow;
         SeedDevices();
         SeedRemotes();
         SeedTraffic();
