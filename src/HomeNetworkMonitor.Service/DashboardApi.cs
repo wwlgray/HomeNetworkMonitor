@@ -297,10 +297,13 @@ public static class DashboardApi
                 })],
                 DownKbps = router.DownKbps,
                 UpKbps = router.UpKbps,
-                // The total card is the sum of the per-WAN cards - the same list, so the two
-                // can never disagree.
-                WanDownKbps = router.Wan.Sum(w => w.DownKbps),
-                WanUpKbps = router.Wan.Sum(w => w.UpKbps),
+                // The Total card shows what the poller reported as the WAN rate: the demo fills
+                // it, a real Peplink poll reports the sum of the clients' live speeds (the API
+                // gives no per-WAN rate). The per-WAN cards read their own numbers, which the
+                // router does not report - they show a dash, and the total never claims to be
+                // their sum.
+                WanDownKbps = router.WanDownKbps,
+                WanUpKbps = router.WanUpKbps,
             },
         };
     }

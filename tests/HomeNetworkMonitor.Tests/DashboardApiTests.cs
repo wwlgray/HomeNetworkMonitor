@@ -263,7 +263,7 @@ public class DashboardApiTests : IDisposable
     }
 
     [Fact]
-    public void The_total_WAN_rate_equals_the_sum_of_the_per_WAN_rates()
+    public void The_total_WAN_rate_is_what_the_poller_reported()
     {
         using var h = Seed();
         // Freeze the poller after its first poll and wait on the poll itself - no sleeping, and
@@ -276,13 +276,11 @@ public class DashboardApiTests : IDisposable
 
         var rt = payload.Router;
         Assert.NotNull(rt);
-        // The Total card is the sum of the per-WAN cards - the same numbers, so they cannot
-        // disagree. The demo fills the WAN rate; a real poll carries it too.
-        var sumDown = rt.Wan.Sum(w => w.DownKbps);
-        var sumUp = rt.Wan.Sum(w => w.UpKbps);
-        Assert.Equal(sumDown, rt.WanDownKbps, 3);
-        Assert.Equal(sumUp, rt.WanUpKbps, 3);
-        // And the total is the number the front end reads for the Total card.
+        // The Total card carries exactly the WAN rate the poller reported - not a re-sum of the
+        // per-WAN list. The demo fills the rate; a real Peplink poll fills it with the sum of
+        // the clients' live speeds, because the API reports no per-WAN rate.
+        Assert.Equal(state.WanDownKbps, rt.WanDownKbps, 3);
+        Assert.Equal(state.WanUpKbps, rt.WanUpKbps, 3);
         Assert.True(rt.WanDownKbps > 0, "the demo reports a WAN rate");
         // The per-WAN cards carry exactly what the poller reported.
         Assert.Equal(state.Wan[0].DownKbps, rt.Wan[0].DownKbps);

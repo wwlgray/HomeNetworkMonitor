@@ -52,12 +52,14 @@
   // ------------------------------------------------------------------ WAN strip
   function renderWan(tr) {
     const rt = tr.router;
-    // The total card and the per-WAN cards read the router's own per-WAN rate - the same
-    // numbers, so they always agree. The router reports a rate per WAN; the total is the sum
-    // of the WANs that are up, which is exactly what the cards below show per WAN.
+    // The total card reads the WAN rate the poller reported. What that number is depends on the
+    // backend: the demo fills it with the per-WAN sum; a real Peplink poll fills it with the sum
+    // of the clients' live speeds, because `status.wan.connection` reports no per-WAN rate. The
+    // per-WAN cards below read their own numbers - a real poll leaves them at zero, so they show
+    // a dash rather than a rate the router never gave.
     const wanList = rt.wan || [];
-    const wanDown = wanList.reduce((s, w) => s + (w.down_kbps || 0), 0);
-    const wanUp = wanList.reduce((s, w) => s + (w.up_kbps || 0), 0);
+    const wanDown = rt.wan_down_kbps || 0;
+    const wanUp = rt.wan_up_kbps || 0;
     $("#wan-total-down").textContent = bps(wanDown * 1000);
     $("#wan-total-up").textContent = bps(wanUp * 1000);
     S.rateHistory.push([wanDown * 1000, wanUp * 1000]);

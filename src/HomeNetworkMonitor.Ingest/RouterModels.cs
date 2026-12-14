@@ -26,10 +26,10 @@ public sealed class RouterState
     public double UpKbps { get; set; }
 
     /// <summary>
-    /// The router's own live rate, in kbps: what the WAN connections themselves report, summed
-    /// across the WANs that are up. The Total card shows this - and it is the sum of the same
-    /// per-WAN numbers the per-WAN cards render, so the two always agree. Zero when the backend
-    /// does not report rates (a real poll today; the demo generator fills it).
+    /// The live rate for the Total card, in kbps. What the backend reports: the demo generator
+    /// fills it with the WAN sum; a real Peplink poll fills it with the sum of the clients' live
+    /// speeds, because `status.wan.connection` reports no per-WAN rate (the Python poller never
+    /// read one either). Zero when the backend reports nothing.
     /// </summary>
     public double WanDownKbps { get; set; }
 
@@ -57,9 +57,9 @@ public sealed class WanStatus
     public int? Priority { get; set; }
 
     /// <summary>
-    /// Live rate this WAN carries, in kbps, as the router reports it per connection. The sum
-    /// across the WANs that are up is what the Total card shows - the same source as the
-    /// per-WAN cards, so the two can never disagree.
+    /// Live rate this WAN carries, in kbps, as the router reports it per connection. The real
+    /// Peplink API reports none - the Python poller never read one either - so a real poll leaves
+    /// these at zero and the per-WAN cards show a dash. The demo generator fills them.
     /// </summary>
     public double DownKbps { get; set; }
 
