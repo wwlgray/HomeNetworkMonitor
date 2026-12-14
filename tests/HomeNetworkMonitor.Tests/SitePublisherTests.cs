@@ -91,11 +91,13 @@ public class SitePublisherTests : IDisposable
     // ---------------------------------------------------------------- URL normalisation
 
     [Theory]
-    [InlineData("https://example.com", "https://example.com/api/network/push")]
-    [InlineData("https://example.com/", "https://example.com/api/network/push")]
-    [InlineData("https://example.com/api/network/push", "https://example.com/api/network/push")]
-    [InlineData("HTTPS://Example.com", "https://example.com/api/network/push")]
-    [InlineData("https://example.com:8443", "https://example.com:8443/api/network/push")]
+    [InlineData("https://example.com", "https://example.com/network/push")]
+    [InlineData("https://example.com/", "https://example.com/network/push")]
+    [InlineData("https://example.com/network/push", "https://example.com/network/push")]
+    [InlineData("https://example.com/api/network/push", "https://example.com/network/push")] // the old endpoint moves to the new one
+    [InlineData("HTTPS://Example.com", "https://example.com/network/push")]
+    [InlineData("https://example.com:8443", "https://example.com:8443/network/push")]
+    [InlineData("https://example.com/site", "https://example.com/site/network/push")]
     public void A_site_url_normalises_to_the_push_endpoint(string url, string expected)
     {
         Assert.True(SitePublisher.TrySiteUrl(url, out var endpoint));

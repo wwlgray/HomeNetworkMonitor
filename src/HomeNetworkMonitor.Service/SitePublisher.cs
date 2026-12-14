@@ -146,6 +146,9 @@ public sealed class SitePublisher : IDisposable
         }
     }
 
+    /// <summary>The push endpoint's path under the site root.</summary>
+    internal const string EndpointPath = "/network/push";
+
     /// <summary>
     /// Normalises the configured URL into the push endpoint. Accepts a site root
     /// (https://example.com) or the endpoint itself, and refuses anything that is not
@@ -158,11 +161,19 @@ public sealed class SitePublisher : IDisposable
         if (!string.Equals(parsed.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase)) return false;
         if (parsed.UserInfo.Length > 0) return false; // credentials in a URL are a mistake, not a feature
 
+        // The endpoint is {root}/network/push. Not under /api: the live host answers every
+        // /api/* path itself, before the site sees it. A URL that already names the endpoint,
+        // including the old /api/network/push, is cut back to its root and gets the current one.
         var path = parsed.AbsolutePath.TrimEnd('/');
-        // Already pointing at the endpoint, or at a root: append the endpoint to the root.
-        endpoint = path.EndsWith("/api/network/push", StringComparison.OrdinalIgnoreCase)
-            ? $"{parsed.Scheme}://{parsed.Authority}{path}"
-            : $"{parsed.Scheme}://{parsed.Authority}{path}/api/network/push";
+        foreach (var suffix in new[] { "/api/network/push", "/network/push" })
+        {
+            if (path.EndsWith(suffix, StringComparison.OrdinalIgnoreCase))
+            {
+                path = path[..^suffix.Length];
+                break;
+            }
+        }
+        endpoint = $"{parsed.Scheme}://{parsed.Authority}{path}{EndpointPath}";
         return true;
     }
 
