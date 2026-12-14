@@ -371,7 +371,12 @@
       try {
         const r = await fetch(`${HNM.reveal}?kind=${b.dataset.kind}&device=${encodeURIComponent(b.dataset.key)}`);
         const span = document.createElement("span");
-        span.textContent = r.ok ? (await r.json()).value : `not allowed (${r.status})`;
+        // 404: the site has no address for this device yet (home has not pushed it). 401/403:
+        // the session is not an admin's. Anything else is the server's own failure.
+        span.textContent = r.ok ? (await r.json()).value
+          : r.status === 404 ? "not available yet"
+          : r.status === 401 || r.status === 403 ? `not allowed (${r.status})`
+          : `failed (${r.status})`;
         b.replaceWith(span);
       } catch { b.disabled = false; }
     }));
