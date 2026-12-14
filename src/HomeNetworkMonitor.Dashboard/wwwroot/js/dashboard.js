@@ -14,6 +14,7 @@
   // coordinates - Wakulla County's corner of Florida, invented, no real address.
   const HOME = HNM.home || { lat: 28.3, lon: -81.6 };
   const $ = (s, r = document) => r.querySelector(s);
+  const $$ = (s, r = document) => [...r.querySelectorAll(s)];
   // A theme colour as the browser resolved it, for the few places that compute with colours
   // (d3 interpolation). Everything else paints with var(--name) directly.
   const cssVar = name => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
@@ -329,20 +330,87 @@
   }
 
   // ------------------------------------------------------------------ devices tab
+  // ------------------------------------------------------------------ devices tab
+  // Online and Offline, each with its count. Online sorts by traffic right now, Offline by last
+  // seen (newest first). Search matches name or vendor; the tag filter shows when any device has
+  // a tag. The payload carries no IPs or MACs - the eye button is the only way to see those.
+  // A device row is re-rendered every fetch, except while it is being edited.
+  const D = { tab: "online", editing: null };
+  const devName = d => d.name || d.vendor || "Unnamed device";
+
   function renderDevices() {
-    // The devices table is filled from the stats payload's inventory (names, vendors, online
-    // state, first/last seen - no IPs or MACs). The eye button is the only way to see those.
     const inv = S.stats?.inventory || [];
+    const online = inv.filter(d => d.online), offline = inv.filter(d => !d.online);
+    $("#dev-n-online").textContent = online.length;
+    $("#dev-n-offline").textContent = offline.length;
     $("#inv-sub").textContent = `${inv.length} devices`;
-    const rows = inv.map(d => `<tr>
-      <td>${esc(d.name || "Unknown device")}</td>
-      <td>${esc(d.vendor || "")}</td>
-      <td><span class="dot ${d.online ? "ok" : "bad"}"></span>${d.online ? "online" : "offline"}</td>
-      <td>${dayClock(d.first_seen)}</td>
-      <td>${d.last_seen ? ago(d.last_seen) : "never"}</td>
-    </tr>`).join("");
-    $("#inv-table tbody").innerHTML = rows || `<tr><td colspan="5" class="empty">No devices yet.</td></tr>`;
+
+    const tags = [...new Set(inv.flatMap(d => d.tags || []))].sort((a, b) => a.localeCompare(b));
+    const tagSel = $("#dev-tag");
+    const chosen = tagSel.value;
+    tagSel.hidden = tags.length === 0;
+    tagSel.innerHTML = `<option value="">All tags</option>` + tags.map(t => `<option value="${esc(t)}">${esc(t)}</option>`).join("");
+    tagSel.value = tags.includes(chosen) ? chosen : "";
+
+    if (D.editing) return; // keep the row being edited as the user left it
+    const q = $("#dev-search").value.trim().toLowerCase();
+    const tag = tagSel.value;
+    let rows = (D.tab === "online" ? online : offline)
+      .filter(d => !q || devName(d).toLowerCase().includes(q) || (d.vendor || "").toLowerCase().includes(q))
+      .filter(d => !tag || (d.tags || []).includes(tag));
+    rows = D.tab === "online"
+      ? rows.sort((a, b) => (b.rate_bps || 0) - (a.rate_bps || 0) || devName(a).localeCompare(devName(b)))
+      : rows.sort((a, b) => (b.last_seen || 0) - (a.last_seen || 0));
+    $("#inv-col-now").textContent = D.tab === "online" ? "Traffic now" : "Last seen";
+    const canEdit = !!HNM.edit;
+    $("#inv-table tbody").innerHTML = rows.map(d => `<tr data-key="${esc(d.device_key || "")}">
+      <td><span class="dot ${d.online ? "ok" : "bad"}"></span><span class="dev-name">${esc(devName(d))}</span>
+        ${d.name && d.vendor ? `<div class="dev-vendor">${esc(d.vendor)}</div>` : ""}</td>
+      <td>${(d.tags || []).map(t => `<span class="tag">${esc(t)}</span>`).join(" ")}</td>
+      <td class="num">${D.tab === "online" ? bps(d.rate_bps || 0) : (d.last_seen ? ago(d.last_seen) : "never")}</td>
+      <td>${d.first_seen ? dayClock(d.first_seen) : ""}</td>
+      <td class="dev-edit-col">${canEdit && d.device_key ? `<button class="ghost dev-edit" type="button">Edit</button>` : ""}</td>
+    </tr>`).join("") || `<tr><td colspan="5" class="empty">${q || tag ? "No devices match." : D.tab === "online" ? "No devices online." : "No offline devices."}</td></tr>`;
+    $$("#inv-table .dev-edit").forEach(b => b.addEventListener("click", () => editRow(b.closest("tr"))));
   }
+
+  function editRow(tr) {
+    const d = (S.stats?.inventory || []).find(x => x.device_key === tr.dataset.key);
+    if (!d) return;
+    D.editing = d.device_key;
+    tr.innerHTML = `<td colspan="5"><form class="dev-form">
+        <label>Name <input name="name" maxlength="60" value="${esc(d.name || "")}" placeholder="${esc(d.vendor || "Unnamed device")}"></label>
+        <label>Tags <input name="tags" value="${esc((d.tags || []).join(", "))}" placeholder="comma, separated"></label>
+        <button class="ghost" type="submit">Save</button> <button class="ghost dev-cancel" type="button">Cancel</button>
+        <span class="dev-msg"></span></form></td>`;
+    const form = tr.querySelector("form");
+    form.querySelector(".dev-cancel").addEventListener("click", () => { D.editing = null; renderDevices(); });
+    form.addEventListener("submit", async e => {
+      e.preventDefault();
+      const body = {
+        device_key: d.device_key,
+        name: form.name.value,
+        tags: form.tags.value.split(",").map(t => t.trim()).filter(Boolean),
+      };
+      try {
+        const r = await fetch(`${API}/api/devices/edit`, {
+          method: "POST", headers: { "Content-Type": "application/json", "X-HNM": "1" }, body: JSON.stringify(body),
+        });
+        if (!r.ok) { form.querySelector(".dev-msg").textContent = `not saved (${r.status})`; return; }
+        D.editing = null;
+        fetchStats();
+      } catch { form.querySelector(".dev-msg").textContent = "not saved"; }
+    });
+    form.name.focus();
+  }
+
+  $$(".dev-tab").forEach(b => b.addEventListener("click", () => {
+    D.tab = b.dataset.dev; D.editing = null;
+    $$(".dev-tab").forEach(x => { x.classList.toggle("on", x === b); x.setAttribute("aria-selected", x === b ? "true" : "false"); });
+    renderDevices();
+  }));
+  $("#dev-search").addEventListener("input", () => renderDevices());
+  $("#dev-tag").addEventListener("change", () => renderDevices());
 
   // ------------------------------------------------------------------ IP/MAC panel (admin only)
   async function showIps() {

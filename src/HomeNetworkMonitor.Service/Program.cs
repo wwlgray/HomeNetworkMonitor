@@ -298,16 +298,7 @@ app.Use(async (context, next) =>
 // the app's own wwwroot. They carry no data of any kind: the page itself is served by the "/"
 // endpoint below, which reads the shell and patches the title in. Registered before the auth
 // middleware so the browser can load them on the login page too; the shell page and every data
-// endpoint still sit behind the cookie. The runtime config (_dashboard.js) is written next to
-// the executable first, so the page can find it whatever the asset layout is.
-try
-{
-    DashboardConfig.Write(AppContext.BaseDirectory);
-}
-catch (Exception ex)
-{
-    Console.Error.WriteLine($"Could not write the dashboard config ({ex.Message}); the page will use its defaults.");
-}
+// endpoint still sit behind the cookie. The runtime config is served by DashboardConfig.Path.
 app.UseStaticFiles();
 
 app.UseAuthentication();
@@ -480,6 +471,30 @@ app.MapGet("/api/stats", (Store store, DeviceInventory inventory, LiveState live
 
 // The eye-button endpoint: admin-only, and the only place IPs and MACs leave the service. The
 // cookie is the gate; the answer is HMAC-signed with a per-run key so it cannot be replayed.
+// The front end's runtime config for this service (static prefix, eye button, editing). Public
+// content - no addresses, no credentials - but only the signed-in page loads it.
+app.MapGet(DashboardConfig.Path, () => Results.Text(DashboardConfig.ForLocalService(), "text/javascript; charset=utf-8"))
+    .RequireAuthorization();
+
+// A device edit from the devices tab: name and tags, the device named by its opaque key. JSON
+// with a custom header the page sets - a cross-site form cannot send either, and a cross-site
+// script cannot set the header without a CORS preflight this service never answers.
+app.MapPost("/api/devices/edit", async (HttpContext context, Store store) =>
+{
+    if (context.Request.Headers["X-HNM"] != "1") return Results.StatusCode(StatusCodes.Status403Forbidden);
+    if (context.Request.ContentLength is > 4096) return Results.StatusCode(StatusCodes.Status413PayloadTooLarge);
+    DashboardApi.DeviceEdit? edit;
+    try
+    {
+        edit = await context.Request.ReadFromJsonAsync<DashboardApi.DeviceEdit>(
+            new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web)
+            { PropertyNamingPolicy = System.Text.Json.JsonNamingPolicy.SnakeCaseLower });
+    }
+    catch (System.Text.Json.JsonException) { return Results.BadRequest(); }
+    if (edit is null) return Results.BadRequest();
+    return DashboardApi.EditDevice(store, edit) ? Results.Ok(new { ok = true }) : Results.NotFound();
+}).RequireAuthorization().DisableAntiforgery();
+
 app.MapGet("/api/devices/ips", (Store store, HttpContext context) =>
     DashboardApi.MapIpEndpoint(store, context)).RequireAuthorization();
 

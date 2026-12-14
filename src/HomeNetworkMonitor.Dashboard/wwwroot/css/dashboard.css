@@ -170,6 +170,29 @@ main{max-width:1240px;margin:0 auto;padding:18px 22px 60px;display:flex;flex-dir
 .ip-device .mac{font:11px var(--mono);color:var(--muted);margin-top:2px}
 .ip-device .ips{margin-top:6px;display:flex;flex-wrap:wrap;gap:6px}
 .ip-device .ips span{font:11px var(--mono);background:var(--panel2);border:1px solid var(--line);border-radius:6px;padding:2px 7px}
+/* ---- devices tab ---- */
+.dev-tabs{display:flex;gap:4px}
+.dev-tab{background:none;border:1px solid transparent;color:var(--muted);font:inherit;font-size:13px;font-weight:600;
+  padding:6px 12px;border-radius:8px;cursor:pointer}
+.dev-tab:hover{color:var(--txt)}
+.dev-tab.on{color:var(--txt);border-color:var(--line2);background:var(--panel2)}
+.dev-n{font:600 11px var(--mono);color:var(--muted);margin-left:4px}
+.dev-tab.on .dev-n{color:var(--accent)}
+.dev-tools{display:flex;gap:8px;margin-bottom:10px;flex-wrap:wrap}
+.dev-tools input,.dev-tools select,.dev-form input{background:var(--panel2);color:var(--txt);border:1px solid var(--line2);
+  border-radius:8px;font:inherit;font-size:13px;padding:6px 10px}
+.dev-tools input{flex:1;min-width:180px}
+.dev-tools input::placeholder,.dev-form input::placeholder{color:var(--muted)}
+.dev-vendor{font-size:11px;color:var(--muted);margin-left:14px}
+.tag{display:inline-block;font:11px var(--mono);color:var(--txt);background:var(--panel2);border:1px solid var(--line2);
+  border-radius:999px;padding:1px 8px;margin:1px 0}
+.tbl td.num{font-family:var(--mono);white-space:nowrap}
+.dev-edit-col{width:1%;white-space:nowrap;text-align:right}
+.dev-form{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.dev-form label{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--muted)}
+.dev-msg{font-size:12px;color:var(--bad)}
+.dev-eye-note{margin:10px 0 0}
+
 /* ---- theme picker ---- */
 .theme-wrap{position:relative}
 .theme-menu{position:absolute;right:0;top:calc(100% + 8px);width:min(300px,92vw);max-height:75vh;overflow:auto;z-index:60;

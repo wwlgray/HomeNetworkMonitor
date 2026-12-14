@@ -1,4 +1,3 @@
-using System.Text;
 using HomeNetworkMonitor.Ingest;
 
 namespace HomeNetworkMonitor.Service;
@@ -6,29 +5,35 @@ namespace HomeNetworkMonitor.Service;
 /// <summary>
 /// The dashboard front end's runtime config. The front end lives in the
 /// <c>HomeNetworkMonitor.Dashboard</c> RCL and is shared with the website, so it cannot hard-code
-/// where its endpoints live or who may use the eye button - that is the host's call. The host
-/// writes the answer into <c>_dashboard.js</c> next to the static assets, before anything can
-/// request the page.
+/// where its endpoints live or who may use the eye button - that is the host's call. The service
+/// serves its answer from <see cref="Path"/>, and the shell it hands out loads that instead of the
+/// library's own default _dashboard.js. (It used to write the file into the program folder, where
+/// nothing served it: the page ran on the library's defaults - no eye button, no asset prefix.)
 ///
 /// Everything written here is public: no IPs, no MACs, no credentials, no keys.
 /// </summary>
 internal static class DashboardConfig
 {
-    /// <summary>The file the front end loads first. Written next to the static assets at start-up.</summary>
-    public const string FileName = "_dashboard.js";
+    /// <summary>Where the service serves the config. Same origin, so the CSP (script-src
+    /// 'self') allows it.</summary>
+    public const string Path = "/_hnm/dashboard-config.js";
+
+    /// <summary>The library's static prefix on this service.</summary>
+    public const string StaticPrefix = "/_content/HomeNetworkMonitor.Dashboard";
 
     /// <summary>
-    /// Writes the config for the local service: the API endpoints at the root, the assets at the
-    /// root, the demo's invented home coordinates, and the eye button on - the service's own
-    /// pages sit behind its admin login, so whoever is looking at the dashboard is the admin.
+    /// The config for the local service: the API endpoints at the root, the library's assets under
+    /// their prefix, the demo's invented home coordinates, the eye button on and device editing on
+    /// - the service's own pages sit behind its admin login, so whoever is looking is the admin.
     /// </summary>
     public static string ForLocalService() =>
         $$"""
-        /* Written by the service at start-up. The dashboard front end reads its settings from
-           here. Everything in this file is public: no IPs, no MACs, no credentials. */
+        /* Served by the service. The dashboard front end reads its settings from here.
+           Everything in this file is public: no IPs, no MACs, no credentials. */
         window.HNM = window.HNM || {};
         window.HNM.api = "";
-        window.HNM.static = "";
+        window.HNM.static = "{{StaticPrefix}}";
+        window.HNM.edit = true;
         window.HNM.home = { lat: {{DemoData.Home.Lat.ToString(System.Globalization.CultureInfo.InvariantCulture)}}, lon: {{DemoData.Home.Lon.ToString(System.Globalization.CultureInfo.InvariantCulture)}} };
         window.HNM.admin = true;
         window.HNM.history = false;
@@ -50,15 +55,8 @@ internal static class DashboardConfig
             .Replace("{{THEME}}", Pick(theme, ["auto", .. SettingsStore.DarkThemes, .. SettingsStore.LightThemes], "default"))
             .Replace("{{THEME_DARK}}", Pick(autoDark, SettingsStore.DarkThemes, "default"))
             .Replace("{{THEME_LIGHT}}", Pick(autoLight, SettingsStore.LightThemes, "daylight"))
-            .Replace("__STATIC__", "/_content/HomeNetworkMonitor.Dashboard");
-    }
-
-    /// <summary>Writes <see cref="FileName"/> next to the static assets. Returns the path written.</summary>
-    public static string Write(string wwwrootDirectory)
-    {
-        Directory.CreateDirectory(wwwrootDirectory);
-        var path = Path.Combine(wwwrootDirectory, FileName);
-        File.WriteAllText(path, ForLocalService(), new UTF8Encoding(false));
-        return path;
+            // This service's own config, not the library's default copy.
+            .Replace("__STATIC__/_dashboard.js", Path)
+            .Replace("__STATIC__", StaticPrefix);
     }
 }

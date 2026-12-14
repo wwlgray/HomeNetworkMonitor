@@ -506,6 +506,42 @@ public sealed class Store : IDisposable
             ("@name", clean), ("@mac", mac)) > 0;
     }
 
+    /// <summary>The most tags a device keeps, and the longest a tag may be.</summary>
+    public const int MaxTags = 8, MaxTagLength = 24;
+
+    /// <summary>
+    /// Brings a set of tags to the stored form: trimmed, commas and control characters removed,
+    /// at most <see cref="MaxTagLength"/> characters, duplicates dropped regardless of case (the
+    /// first spelling wins), at most <see cref="MaxTags"/>. Stored comma-separated.
+    /// </summary>
+    public static IReadOnlyList<string> NormalizeTags(IEnumerable<string?>? tags)
+    {
+        var result = new List<string>();
+        foreach (var raw in tags ?? [])
+        {
+            var tag = new string((raw ?? "").Where(c => c != ',' && !char.IsControl(c)).ToArray()).Trim();
+            if (tag.Length == 0) continue;
+            if (tag.Length > MaxTagLength) tag = tag[..MaxTagLength].TrimEnd();
+            if (result.Any(t => string.Equals(t, tag, StringComparison.OrdinalIgnoreCase))) continue;
+            result.Add(tag);
+            if (result.Count == MaxTags) break;
+        }
+        return result;
+    }
+
+    /// <summary>Reads the stored tags column back into a list.</summary>
+    public static IReadOnlyList<string> ParseTags(string? stored) =>
+        string.IsNullOrWhiteSpace(stored) ? [] : NormalizeTags(stored.Split(','));
+
+    /// <summary>Sets a device's tags (replacing the old set). False when the MAC is unknown.</summary>
+    public bool SetDeviceTags(string mac, IEnumerable<string?>? tags)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(mac);
+        var clean = NormalizeTags(tags);
+        return Execute("UPDATE devices SET tags = @tags WHERE mac = @mac;",
+            ("@tags", clean.Count == 0 ? null : string.Join(",", clean)), ("@mac", mac)) > 0;
+    }
+
     /// <summary>
     /// Every device row, newest first. The inventory page and the import both read through this.
     /// </summary>

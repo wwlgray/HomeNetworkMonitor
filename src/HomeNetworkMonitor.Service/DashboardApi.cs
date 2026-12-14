@@ -246,17 +246,30 @@ public static class DashboardApi
             .ToList();
 
         var router = poller.Last;
-        // The inventory view for the devices table and the new/returning panel: names, vendors,
-        // online state and first/last seen. No MACs - those are the eye button's alone.
-        // Real devices only: a legacy stand-in (keyed by an IP, from the import) that no real
-        // device has claimed is history, not a device the router knows.
-        var inventoryView = store.Devices().Where(d => !Store.IsLegacyDeviceKey(d.Mac)).Select(d => new DeviceView
+        // The inventory view for the devices tab and the new/returning panel: names, vendors,
+        // tags, online state, traffic right now and first/last seen, keyed by the opaque
+        // device_key. No IPs or MACs - those are the eye button's alone. Real devices only: a
+        // legacy stand-in (keyed by an IP, from the import) that no real device has claimed is
+        // history, not a device the router knows.
+        var clients = new Dictionary<string, ClientInfo>(StringComparer.OrdinalIgnoreCase);
+        foreach (var c in router.Ok ? router.Clients : [])
+            if (DeviceInventory.NormalizeMac(c.Mac) is { } m) clients.TryAdd(m, c);
+        var inventoryView = store.Devices().Where(d => !Store.IsLegacyDeviceKey(d.Mac)).Select(d =>
         {
-            Name = d.Name,
-            Vendor = d.Vendor,
-            Online = d.Online,
-            FirstSeen = d.FirstSeen.ToUnixTimeSeconds(),
-            LastSeen = d.LastSeen.ToUnixTimeSeconds(),
+            var client = clients.GetValueOrDefault(d.Mac);
+            return new DeviceView
+            {
+                DeviceKey = DeviceInventory.NormalizeMac(d.Mac) is { } mac ? DeviceKeys.For(store, mac) : null,
+                // The owner's name, else the router's - only when the shared-name guard trusts it.
+                Name = !string.IsNullOrWhiteSpace(d.Name) ? d.Name : client is null ? null : inventory.NameOf(client.Ip),
+                Vendor = d.Vendor,
+                Tags = [.. Store.ParseTags(d.Tags)],
+                Online = d.Online,
+                // Live speed from the router's client list, bits per second (the router reports kbps).
+                RateBps = client is null ? 0 : (client.DownKbps + client.UpKbps) * 1000,
+                FirstSeen = d.FirstSeen.ToUnixTimeSeconds(),
+                LastSeen = d.LastSeen.ToUnixTimeSeconds(),
+            };
         }).ToList();
 
         return new StatsPayload
@@ -346,6 +359,28 @@ public static class DashboardApi
     /// The answer is signed with a per-run key, so a captured response cannot be replayed by
     /// something that never held a session.
     /// </summary>
+    /// <summary>An edit from the devices tab: the device by its key, the owner's name (empty
+    /// clears it) and the full set of tags.</summary>
+    public sealed record DeviceEdit(string? DeviceKey, string? Name, string[]? Tags);
+
+    /// <summary>
+    /// Applies a device edit. The device is found by its key, never by an address - the page has
+    /// no address to send. Returns false when no device has that key.
+    /// </summary>
+    public static bool EditDevice(Store store, DeviceEdit edit)
+    {
+        ArgumentNullException.ThrowIfNull(edit);
+        if (string.IsNullOrWhiteSpace(edit.DeviceKey)) return false;
+        var mac = store.Devices()
+            .Where(d => !Store.IsLegacyDeviceKey(d.Mac) && DeviceInventory.NormalizeMac(d.Mac) is not null)
+            .Select(d => d.Mac)
+            .FirstOrDefault(m => string.Equals(DeviceKeys.For(store, m), edit.DeviceKey, StringComparison.OrdinalIgnoreCase));
+        if (mac is null) return false;
+        store.SetDeviceName(mac, edit.Name);
+        store.SetDeviceTags(mac, edit.Tags);
+        return true;
+    }
+
     public static IResult MapIpEndpoint(Store store, HttpContext context)
     {
         var devices = store.Devices()
@@ -508,9 +543,14 @@ public static class DashboardApi
 
     public sealed class DeviceView
     {
+        /// <summary>The device's opaque key (HMAC of its MAC with this install's secret): what an
+        /// edit names the device by. Not an address.</summary>
+        public string? DeviceKey { get; init; }
         public string? Name { get; init; }
         public string? Vendor { get; init; }
+        public string[] Tags { get; init; } = [];
         public bool Online { get; init; }
+        public double RateBps { get; init; }
         public long FirstSeen { get; init; }
         public long LastSeen { get; init; }
     }

@@ -153,11 +153,22 @@
 <!-- devices tab -->
 <main id="view-devices" hidden>
   <section class="panel" id="panel-inventory">
-    <div class="panel-head"><h2>Devices</h2><span class="panel-sub" id="inv-sub"></span></div>
+    <div class="panel-head">
+      <div class="dev-tabs" role="tablist" aria-label="Devices">
+        <button class="dev-tab on" type="button" role="tab" data-dev="online" aria-selected="true">Online <span class="dev-n" id="dev-n-online">0</span></button>
+        <button class="dev-tab" type="button" role="tab" data-dev="offline" aria-selected="false">Offline <span class="dev-n" id="dev-n-offline">0</span></button>
+      </div>
+      <span class="panel-sub" id="inv-sub"></span>
+    </div>
+    <div class="dev-tools">
+      <input id="dev-search" type="search" placeholder="Search name or vendor" aria-label="Search name or vendor" autocomplete="off">
+      <select id="dev-tag" aria-label="Filter by tag" hidden><option value="">All tags</option></select>
+    </div>
     <div class="tbl-wrap"><table class="tbl" id="inv-table">
-      <thead><tr><th>Device</th><th>Vendor</th><th>Status</th><th>First seen</th><th>Last seen</th></tr></thead>
+      <thead><tr><th>Device</th><th>Tags</th><th id="inv-col-now">Traffic now</th><th>First seen</th><th class="dev-edit-col"></th></tr></thead>
       <tbody></tbody>
     </table></div>
+    <p class="ip-note dev-eye-note">Addresses stay behind the eye button.</p>
   </section>
 </main>
 
