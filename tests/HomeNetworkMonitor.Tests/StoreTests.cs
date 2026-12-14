@@ -64,8 +64,9 @@ public class StoreTests : IDisposable
             r => { var names = new List<string>(); while (r.Read()) names.Add(r.GetString(0)); return names; });
         // v2 adds the ingest tables: flows, traffic rollups, events and the remote cache.
         // v4 adds the device inventory: devices and their IP history.
-        Assert.Equal(["admin", "device_ips", "devices", "events", "flows", "remotes", "settings",
-                      "snapshots", "traffic", "traffic_d", "traffic_h"], tables);
+        // v5 adds the push history: the memory of which history requests were answered.
+        Assert.Equal(["admin", "device_ips", "devices", "events", "flows", "push_history", "remotes",
+                      "settings", "snapshots", "traffic", "traffic_d", "traffic_h"], tables);
     }
 
     [Fact]

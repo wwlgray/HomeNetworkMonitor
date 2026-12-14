@@ -15,7 +15,7 @@ namespace HomeNetworkMonitor.Database;
 public sealed class Store : IDisposable
 {
     /// <summary>The shape this build expects. Bump it, and add a step to <see cref="Migrate"/>.</summary>
-    public const int SchemaVersion = 4;
+    public const int SchemaVersion = 5;
 
     private readonly SqliteConnection _connection;
     private readonly object _gate = new();
@@ -148,6 +148,7 @@ public sealed class Store : IDisposable
             1 => SchemaV2,
             2 => SchemaV3,
             3 => SchemaV4,
+            4 => SchemaV5,
             _ => throw new InvalidOperationException($"No migration from schema version {fromVersion}."),
         };
         command.ExecuteNonQuery();
@@ -184,6 +185,27 @@ public sealed class Store : IDisposable
         );
 
         CREATE INDEX IF NOT EXISTS ix_snapshots_taken ON snapshots (taken_at DESC);
+        """;
+
+    /// <summary>
+    /// Version 5: the push state, for the website channel (phase 3). The service only ever sends,
+    /// so a history request can only reach it inside the answer to a push - which means the
+    /// requests it has already filled have to be remembered here, or the same range would be
+    /// uploaded again on every push.
+    ///
+    /// <c>push_history</c> is that memory: one row per request the site filed, with the range it
+    /// asked for and the moment the range was uploaded. The site's own copy of the data is the
+    /// source of truth; this row only says "answered", so an answered request is never re-sent.
+    /// </summary>
+    private const string SchemaV5 = """
+        CREATE TABLE IF NOT EXISTS push_history (
+            request_id  TEXT PRIMARY KEY,
+            from_t      INTEGER NOT NULL,
+            to_t        INTEGER NOT NULL,
+            answered_at TEXT NOT NULL
+        );
+
+        CREATE INDEX IF NOT EXISTS ix_push_history_from ON push_history (from_t);
         """;
 
     /// <summary>
@@ -534,6 +556,34 @@ public sealed class Store : IDisposable
         if (string.IsNullOrWhiteSpace(ip)) return null;
         return Query("SELECT mac FROM device_ips WHERE ip = @ip ORDER BY last_seen DESC LIMIT 1;",
             r => r.Read() ? r.GetString(0) : null, ("@ip", ip));
+    }
+
+    // ---------------------------------------------------------------- push history
+
+    /// <summary>
+    /// Records that a history request was answered. Idempotent: a re-delivered request lands on the
+    /// same primary key and changes nothing, so a push answered twice does not upload the range twice.
+    /// </summary>
+    public void MarkHistoryAnswered(string requestId, DateTimeOffset from, DateTimeOffset to)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(requestId);
+        Execute("""
+            INSERT INTO push_history (request_id, from_t, to_t, answered_at)
+            VALUES (@id, @from, @to, @answered)
+            ON CONFLICT(request_id) DO NOTHING
+            """,
+            ("@id", requestId),
+            ("@from", from.ToUnixTimeSeconds()),
+            ("@to", to.ToUnixTimeSeconds()),
+            ("@answered", DateTimeOffset.UtcNow.ToString("O")));
+    }
+
+    /// <summary>True when this request id has already been answered.</summary>
+    public bool HistoryAnswered(string requestId)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(requestId);
+        return Query("SELECT COUNT(*) FROM push_history WHERE request_id=@id;",
+            r => { r.Read(); return r.GetInt64(0) > 0; }, ("@id", requestId));
     }
 
     public void Dispose()
