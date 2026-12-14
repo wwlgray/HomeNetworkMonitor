@@ -178,6 +178,54 @@ public class PeplinkClientTests
         Assert.Equal(2, router.Requests.Count(r => r.StartsWith("POST /api/login")));
     }
 
+    [Theory]
+    [InlineData("/api/status.wan.connection")]
+    [InlineData("/api/status.client")]
+    public async Task An_expired_session_logs_in_again_inside_the_same_poll(string expiringPath)
+    {
+        // The second poll reuses the first poll's session; the router has expired it and refuses
+        // one call. The poll logs in again and asks once more, so the poll still succeeds - an
+        // expired session must never blank the client list.
+        var router = Router(("/api/login", """{"stat":"ok"}"""),
+                            ("/api/status.wan.connection", WanFixture),
+                            ("/api/status.client", ClientFixture));
+        var client = new PeplinkClient("https://192.0.2.1", "admin", "hunter2", verifyTls: false, http: Client(router));
+        Assert.True((await client.PollAsync()).Ok);
+
+        var refusedOnce = false;
+        router.Override = request =>
+        {
+            var path = request.RequestUri!.AbsolutePath;
+            var answer = !refusedOnce && path == expiringPath
+                ? """{"stat":"fail","code":401,"message":"Unauthorized"}"""
+                : router.Answers[path].Body;
+            if (path == expiringPath) refusedOnce = true;
+            return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(answer, Encoding.UTF8, "application/json") };
+        };
+
+        var second = await client.PollAsync();
+
+        Assert.True(second.Ok, second.Error);
+        Assert.Equal(3, second.Clients.Count);
+        Assert.Equal(2, router.Requests.Count(r => r.StartsWith("POST /api/login")));
+    }
+
+    [Fact]
+    public async Task A_refusal_right_after_a_fresh_login_is_not_retried()
+    {
+        // A refusal straight after logging in is not an expired session: the poll fails with the
+        // router's words, and nothing loops.
+        var router = Router(("/api/login", """{"stat":"ok"}"""),
+                            ("/api/status.wan.connection", """{"stat":"fail","message":"permission denied"}"""));
+        var client = new PeplinkClient("https://192.0.2.1", "admin", "hunter2", verifyTls: false, http: Client(router));
+
+        var state = await client.PollAsync();
+
+        Assert.False(state.Ok);
+        Assert.Contains("permission denied", state.Error);
+        Assert.Single(router.Requests, r => r.StartsWith("POST /api/login"));
+    }
+
     [Fact]
     public async Task A_router_that_is_down_fails_the_poll_rather_than_throwing()
     {

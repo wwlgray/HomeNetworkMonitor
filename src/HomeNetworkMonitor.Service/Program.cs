@@ -88,6 +88,10 @@ var geo = new GeoIp(Path.Combine(dataDirectory, "geoip"));
 var live = new LiveState();
 var ingest = new IngestHost(store, geo, live);
 var inventory = new DeviceInventory(store);
+// Legacy stand-ins (devices the import keyed by IP) whose IP a real device has since held are
+// folded into that device once, at start-up; later ones are folded as each poll sees them.
+var legacyMerged = store.MergeLegacyDevices();
+if (legacyMerged > 0) Console.WriteLine($"Devices: merged {legacyMerged} imported device(s) into their MAC records.");
 builder.Services.AddSingleton(geo);
 builder.Services.AddSingleton(live);
 builder.Services.AddSingleton(ingest);
@@ -392,13 +396,25 @@ app.MapGet("/api/settings", (Store store) => Results.Json(new
     }),
 })).RequireAuthorization();
 
-app.MapGet("/api/health", (Store store, SitePublisher publisher) =>
+app.MapGet("/api/health", (Store store, SitePublisher publisher, FakeRouterPoller poller) =>
 {
     var (pushed, failed, lastError, lastSnapshot, lastRollup) = publisher.Status;
+    var polls = poller.Health;
     return Results.Json(new
     {
         ok = true,
         snapshots = store.SnapshotCount,
+        // The router poll: how many, how many failed, the current run of failures and the last
+        // error the router gave (its own words; no address, no credential).
+        router_poll = new
+        {
+            polls = polls.Polls,
+            failures = polls.Failures,
+            failing_now = polls.ConsecutiveFailures,
+            last_error = polls.LastError,
+            last_error_at = polls.LastErrorAt,
+            last_ok_at = polls.LastOkAt,
+        },
         // The website push (phase 3): whether it is on, and what it has and has not managed.
         // The error text never carries the URL's credentials or the key.
         site_push = new

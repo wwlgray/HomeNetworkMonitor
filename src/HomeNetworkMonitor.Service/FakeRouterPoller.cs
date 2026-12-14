@@ -17,6 +17,7 @@ public sealed class FakeRouterPoller : IDisposable
     /// <summary>How long between polls. The Python collector polled every 5 seconds.</summary>
     private static readonly TimeSpan Interval = TimeSpan.FromSeconds(5);
 
+
     private readonly Database.Store _store;
     private readonly DeviceInventory _inventory;
     private readonly CancellationTokenSource _stop = new();
@@ -27,6 +28,7 @@ public sealed class FakeRouterPoller : IDisposable
     private volatile bool _frozen;
     private readonly ManualResetEventSlim _firstPoll = new(false);
     private volatile IRouterBackendOwner? _backend;
+    private readonly PollFold _fold = new();
 
     public FakeRouterPoller(Database.Store store, DeviceInventory inventory)
     {
@@ -57,10 +59,18 @@ public sealed class FakeRouterPoller : IDisposable
     /// disposed first.</summary>
     public void WaitForFirstPoll() => _firstPoll.Wait(TimeSpan.FromSeconds(10));
 
-    /// <summary>The state the last poll produced. The dashboard reads this.</summary>
+    /// <summary>The state the dashboard reads: the last poll's, or - while a run of failed polls
+    /// is younger than <see cref="PollFold.HoldLastGoodFor"/> - the last good one, carrying the
+    /// newest error.</summary>
     public RouterState Last
     {
         get { lock (_gate) return _last; }
+    }
+
+    /// <summary>How the polls are going, for the health page.</summary>
+    public PollHealth Health
+    {
+        get { lock (_gate) return _fold.Health; }
     }
 
     private async Task LoopAsync(CancellationToken cancellation)
@@ -75,7 +85,7 @@ public sealed class FakeRouterPoller : IDisposable
                 if (_fake is { } fake) state = fake();
                 else if (_backend is { } backend) state = await backend.PollAsync(cancellation);
                 else state = new RouterState { Ok = false, Error = "No router is configured yet." };
-                lock (_gate) _last = state;
+                lock (_gate) _last = _fold.Apply(state, DateTimeOffset.UtcNow);
                 if (state.Ok)
                 {
                     // The same fold a real poll runs: sightings in, stale devices offline, and the
@@ -100,5 +110,62 @@ public sealed class FakeRouterPoller : IDisposable
         try { _loop.Wait(TimeSpan.FromSeconds(5)); } catch { /* shutting down */ }
         _firstPoll.Dispose();
         _stop.Dispose();
+    }
+}
+
+/// <summary>The poller's running record, for the health page.</summary>
+public sealed record PollHealth(long Polls, long Failures, long ConsecutiveFailures, string? LastError,
+    DateTimeOffset? LastErrorAt, DateTimeOffset? LastOkAt);
+
+/// <summary>
+/// Folds each poll's result into what the dashboard reads. A good poll is taken as it is. A failed
+/// one is counted, and while the last good picture is younger than <see cref="HoldLastGoodFor"/>
+/// that picture stays - still ok, with its own <c>Updated</c> time and the failure in
+/// <c>Error</c> - so one refused call does not blank the client list and the device count. Not
+/// thread-safe; the poller calls it under its lock.
+/// </summary>
+internal sealed class PollFold
+{
+    /// <summary>How long a failed poll may lean on the last good one. Past this age the picture
+    /// is too old to call "now" and the failed state is shown as it is.</summary>
+    internal static readonly TimeSpan HoldLastGoodFor = TimeSpan.FromSeconds(60);
+
+    private RouterState? _lastGood;
+    private long _polls, _failures, _consecutiveFailures;
+    private string? _lastError;
+    private DateTimeOffset? _lastErrorAt;
+
+    public PollHealth Health =>
+        new(_polls, _failures, _consecutiveFailures, _lastError, _lastErrorAt, _lastGood?.Updated);
+
+    public RouterState Apply(RouterState state, DateTimeOffset now)
+    {
+        _polls++;
+        if (state.Ok)
+        {
+            _consecutiveFailures = 0;
+            _lastGood = state;
+            return state;
+        }
+        _failures++;
+        _consecutiveFailures++;
+        _lastError = state.Error;
+        _lastErrorAt = now;
+        if (_lastGood is { Updated: { } goodAt } good && now - goodAt <= HoldLastGoodFor)
+        {
+            return new RouterState
+            {
+                Ok = true,
+                Error = state.Error,
+                Updated = good.Updated,
+                Wan = good.Wan,
+                Clients = good.Clients,
+                DownKbps = good.DownKbps,
+                UpKbps = good.UpKbps,
+                WanDownKbps = good.WanDownKbps,
+                WanUpKbps = good.WanUpKbps,
+            };
+        }
+        return state;
     }
 }

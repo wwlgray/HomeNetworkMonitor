@@ -71,25 +71,40 @@ public sealed class PeplinkClient : IRouterBackendOwner
     {
         try
         {
+            // A session reused from an earlier poll may have expired (the router's web-admin idle
+            // timeout governs it). A refused call on a reused session logs in again and asks once
+            // more, inside this poll - instead of failing the poll and leaving the next one to
+            // log in, which turned every expiry into a blank dashboard.
+            var freshLogin = false;
             if (!_loggedIn)
             {
-                var login = await PostJsonAsync("/api/login", new { username = _user, password = _password }, cancellation);
-                if (!IsOk(login))
-                {
-                    _loggedIn = false;
-                    return Failed($"login failed: {ErrorMessage(login) ?? "check the username and password"}");
-                }
-                _loggedIn = true;
+                var error = await LoginAsync(cancellation);
+                if (error is not null) return Failed(error);
+                freshLogin = true;
             }
 
             var wan = await GetJsonAsync("/api/status.wan.connection", cancellation);
+            if (!IsOk(wan) && !freshLogin)
+            {
+                var error = await LoginAsync(cancellation);
+                if (error is not null) return Failed(error);
+                freshLogin = true;
+                wan = await GetJsonAsync("/api/status.wan.connection", cancellation);
+            }
             if (!IsOk(wan))
             {
-                _loggedIn = false; // the session expired: the next poll logs in again
+                _loggedIn = false; // the next poll logs in again
                 return Failed($"wan status: {ErrorMessage(wan) ?? "the router refused the call"}");
             }
 
-            var clientsJson = await GetJsonAsync("/api/status.client?outputWeight=full&activeOnly=yes", cancellation);
+            const string clientPath = "/api/status.client?outputWeight=full&activeOnly=yes";
+            var clientsJson = await GetJsonAsync(clientPath, cancellation);
+            if (!IsOk(clientsJson) && !freshLogin)
+            {
+                var error = await LoginAsync(cancellation);
+                if (error is not null) return Failed(error);
+                clientsJson = await GetJsonAsync(clientPath, cancellation);
+            }
             if (!IsOk(clientsJson))
             {
                 _loggedIn = false;
@@ -121,6 +136,16 @@ public sealed class PeplinkClient : IRouterBackendOwner
             var message = ex.Message.Length > 200 ? ex.Message[..200] : ex.Message;
             return Failed(message);
         }
+    }
+
+    /// <summary>Logs in. Null on success; the reason, ready for the health line, on refusal.</summary>
+    private async Task<string?> LoginAsync(CancellationToken cancellation)
+    {
+        _loggedIn = false;
+        var login = await PostJsonAsync("/api/login", new { username = _user, password = _password }, cancellation);
+        if (!IsOk(login)) return $"login failed: {ErrorMessage(login) ?? "check the username and password"}";
+        _loggedIn = true;
+        return null;
     }
 
     /// <summary>
