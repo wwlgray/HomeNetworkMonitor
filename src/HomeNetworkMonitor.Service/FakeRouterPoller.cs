@@ -1,0 +1,76 @@
+using HomeNetworkMonitor.Ingest;
+
+namespace HomeNetworkMonitor.Service;
+
+/// <summary>
+/// The router the service polls. In production it is the configured backend (Peplink, later
+/// UniFi) talking to the real router. In demo mode there is no real router - the brief forbids
+/// any live call until the cutover - so a fake one takes over: the demo generator's poll, on
+/// the same cadence, filling the same <see cref="RouterState"/> shape.
+///
+/// The poller is deliberately thin: one task, one poll every few seconds, the result handed to
+/// the device inventory and kept for the dashboard. Everything downstream reads the state the
+/// poller produces, whether it came from the real router or the fake one.
+/// </summary>
+public sealed class FakeRouterPoller : IDisposable
+{
+    /// <summary>How long between polls. The Python collector polled every 5 seconds.</summary>
+    private static readonly TimeSpan Interval = TimeSpan.FromSeconds(5);
+
+    private readonly Database.Store _store;
+    private readonly DeviceInventory _inventory;
+    private readonly CancellationTokenSource _stop = new();
+    private readonly Task _loop;
+    private Func<RouterState>? _fake;
+    private RouterState _last = new() { Ok = false, Error = "No router is configured yet." };
+    private readonly object _gate = new();
+
+    public FakeRouterPoller(Database.Store store, DeviceInventory inventory)
+    {
+        _store = store ?? throw new ArgumentNullException(nameof(store));
+        _inventory = inventory ?? throw new ArgumentNullException(nameof(inventory));
+        _loop = Task.Run(() => LoopAsync(_stop.Token));
+    }
+
+    /// <summary>Swaps in the demo generator's poll. Call before the loop's first tick, or the
+    /// first poll may already have run (harmless: it reports "no router configured").</summary>
+    public void UseFake(Func<RouterState> fake) => _fake = fake;
+
+    /// <summary>The state the last poll produced. The dashboard reads this.</summary>
+    public RouterState Last
+    {
+        get { lock (_gate) return _last; }
+    }
+
+    private async Task LoopAsync(CancellationToken cancellation)
+    {
+        while (!cancellation.IsCancellationRequested)
+        {
+            try { await Task.Delay(Interval, cancellation); }
+            catch (OperationCanceledException) { break; }
+            try
+            {
+                var state = _fake?.Invoke() ?? new RouterState { Ok = false, Error = "No router is configured yet." };
+                lock (_gate) _last = state;
+                if (state.Ok)
+                {
+                    // The same fold a real poll runs: sightings in, stale devices offline, and the
+                    // trusted names (shared-name guard applied) remembered for display.
+                    _inventory.ApplyClients(state.Clients, state.Updated ?? DateTimeOffset.UtcNow);
+                }
+            }
+            catch (Exception)
+            {
+                // A failed poll never kills the loop: the next tick tries again, and the health
+                // line shows whatever the last good state was.
+            }
+        }
+    }
+
+    public void Dispose()
+    {
+        _stop.Cancel();
+        try { _loop.Wait(TimeSpan.FromSeconds(5)); } catch { /* shutting down */ }
+        _stop.Dispose();
+    }
+}

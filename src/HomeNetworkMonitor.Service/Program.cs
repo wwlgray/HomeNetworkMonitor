@@ -52,15 +52,25 @@ Directory.CreateDirectory(dataDirectory);
 var store = new Store(Path.Combine(dataDirectory, "homenetworkmonitor.db"));
 builder.Services.AddSingleton(store);
 
+// Demo mode: synthetic data in the throwaway database this run was started with. Same switch the
+// Python collector used - the HNM_DEMO environment variable, or --demo on the command line. The
+// production service never sets either; the runbook says the console demo run does.
+var demoMode = string.Equals(builder.Configuration["HomeNetworkMonitor:Demo"], "1", StringComparison.OrdinalIgnoreCase)
+               || string.Equals(Environment.GetEnvironmentVariable("HNM_DEMO"), "1", StringComparison.OrdinalIgnoreCase)
+               || string.Equals(Environment.GetEnvironmentVariable("HNM_DEMO"), "true", StringComparison.OrdinalIgnoreCase)
+               || args.Contains("--demo", StringComparer.OrdinalIgnoreCase);
+
 // ------------------------------------------------------------------ ingest
 // GeoIP databases live next to the database, in a geoip/ folder. Never committed; downloaded
 // monthly at runtime (db-ip lite, CC BY 4.0 - attribution stays in the README).
 var geo = new GeoIp(Path.Combine(dataDirectory, "geoip"));
 var live = new LiveState();
 var ingest = new IngestHost(store, geo, live);
+var inventory = new DeviceInventory(store);
 builder.Services.AddSingleton(geo);
 builder.Services.AddSingleton(live);
 builder.Services.AddSingleton(ingest);
+builder.Services.AddSingleton(inventory);
 
 // The listeners are owned here, not by IngestHost: the settings page can turn them on and off
 // at runtime, and a port may be busy at startup (the container owns 5514 until the cutover).
@@ -119,13 +129,33 @@ void ApplyIngestSettings(ListenerSlot slot, bool enabled, Func<IDisposable> buil
 ApplyIngestSettings(flowSlot, store.GetSetting(SettingsStore.FlowListenKey) == "1", BuildFlowListener, "flow");
 ApplyIngestSettings(syslogSlot, store.GetSetting(SettingsStore.SyslogListenKey) == "1", BuildSyslogListener, "syslog");
 
-// GeoIP: make sure the files exist before the first flow arrives. A machine with no internet
-// still runs; it just has no geolocation until a download succeeds.
-_ = Task.Run(() =>
+// Demo mode: seed synthetic data and start the fake generator. The seed is idempotent, so
+// restarting the console run does not double the history. The fake router poll feeds the same
+// RouterState shape a real poll produces, and the inventory applies it like any other poll.
+DemoData? demo = null;
+var routerPoller = new FakeRouterPoller(store, inventory);
+if (demoMode)
 {
-    try { ingest.EnsureGeo(); }
-    catch (Exception ex) { Console.Error.WriteLine($"GeoIP setup failed: {ex.Message}"); }
-});
+    demo = new DemoData(store, ingest.Traffic, ingest.Live, inventory, ingest.Events);
+    demo.Start();
+    builder.Services.AddSingleton(demo);
+    routerPoller.UseFake(() => demo.Poll());
+    Console.WriteLine("Demo mode: synthetic data. This run writes only to its own data directory.");
+}
+builder.Services.AddSingleton(routerPoller);
+
+// GeoIP: make sure the files exist before the first flow arrives. A machine with no internet
+// still runs; it just has no geolocation until a download succeeds. In demo mode there is
+// nothing to look up - the fake geolocation is already in the database - so the download is
+// skipped entirely: no internet needed, and no surprise traffic from a demo run.
+if (!demoMode)
+{
+    _ = Task.Run(() =>
+    {
+        try { ingest.EnsureGeo(); }
+        catch (Exception ex) { Console.Error.WriteLine($"GeoIP setup failed: {ex.Message}"); }
+    });
+}
 
 builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationScheme)
     .AddCookie(options =>

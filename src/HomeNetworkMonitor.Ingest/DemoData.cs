@@ -1,0 +1,413 @@
+namespace HomeNetworkMonitor.Ingest;
+
+/// <summary>
+/// Synthetic data for demo mode: the dashboard seen without production, exactly as the Python
+/// collector's DEMO mode did. Everything here is invented - fake names, fake MACs on the
+/// AA:BB:CC:00:00:xx block, fake IPs on 192.168.50.x and on public ranges that never route to
+/// anything real. Demo mode writes ONLY to the throwaway database the console run was started
+/// with; it never touches the production store, the container or the router.
+///
+/// What the generator does, mirroring the Python demo:
+///   - seeds 30 days of traffic history (minute, hourly and daily rows) so the timeline and the
+///     24h/7d/30d breakdowns are not empty on first paint;
+///   - seeds the device inventory with fake devices, some online, some not, so "devices online"
+///     and "new and returning" have something to show;
+///   - seeds a few firewall events and router events;
+///   - then keeps generating: a fake router poll every few seconds (two WANs, ten clients),
+///     live flows into the aggregator and the live state, and occasional syslog events.
+///
+/// The generator is a plain object with a Start/Stop pair so the service owns its lifetime and
+/// the tests can drive it deterministically.
+/// </summary>
+public sealed class DemoData : IDisposable
+{
+    /// <summary>Fake clients: (name, connection type, essid, base kbps). Invented names only.</summary>
+    private static readonly (string Name, string Type, string? Essid, double BaseKbps)[] Clients =
+    [
+        ("Desk-Top", "ethernet", null, 900),
+        ("Media-Server", "ethernet", null, 2500),
+        ("Linux-Box", "ethernet", null, 300),
+        ("Living-Room-TV", "wireless", "Home", 6000),
+        ("Phone-One", "wireless", "Home", 400),
+        ("Phone-Two", "wireless", "Home", 250),
+        ("Doorbell", "wireless", "Home-IoT", 120),
+        ("Printer", "wireless", "Home-IoT", 5),
+        ("Thermostat", "wireless", "Home-IoT", 3),
+        ("Laptop", "wireless", "Home", 800),
+    ];
+
+    /// <summary>Fake destinations: (ip, port, proto, weight, size multiplier). Public ranges
+    /// borrowed from the Python demo table; none of them is a real host the demo talks to.</summary>
+    private static readonly (string Ip, int Port, int Proto, int Weight, double Mult)[] Destinations =
+    [
+        ("45.57.40.1", 443, 6, 6, 40), ("198.38.120.130", 443, 6, 3, 40), ("142.250.80.46", 443, 17, 8, 6),
+        ("172.217.12.110", 443, 6, 5, 3), ("104.16.132.229", 443, 6, 6, 1), ("52.94.236.248", 443, 6, 4, 1),
+        ("13.107.42.14", 443, 6, 5, 1.5), ("20.190.159.0", 443, 6, 3, 0.4), ("17.253.144.10", 443, 6, 4, 2),
+        ("157.240.229.35", 443, 6, 4, 2), ("23.215.0.136", 443, 6, 4, 3), ("140.82.112.3", 443, 6, 2, 0.5),
+        ("160.79.104.10", 443, 6, 2, 0.3), ("151.101.1.140", 443, 6, 3, 1), ("149.154.167.51", 443, 6, 2, 0.3),
+        ("31.13.71.36", 443, 6, 2, 1), ("185.199.108.153", 443, 6, 1, 0.3), ("155.133.248.34", 27015, 17, 2, 4),
+        ("8.8.8.8", 53, 17, 3, 0.01), ("1.1.1.1", 853, 6, 2, 0.01), ("162.159.200.1", 123, 17, 1, 0.001),
+        ("54.230.10.12", 443, 6, 3, 2), ("34.120.208.123", 443, 6, 2, 0.5), ("185.60.216.35", 443, 6, 1, 0.5),
+        ("194.132.197.147", 443, 6, 1, 1), ("103.10.124.1", 27017, 17, 1, 0.2), ("91.198.174.192", 443, 6, 1, 0.2),
+        ("212.82.100.150", 443, 6, 1, 0.1), ("49.51.233.10", 443, 6, 1, 0.1), ("200.147.67.142", 443, 6, 1, 0.05),
+    ];
+
+    /// <summary>Fake geolocation for the demo destinations: (cc, country, city, lat, lon, org).
+    /// Coordinates are the real cities' - the map needs somewhere to draw - but the orgs are
+    /// invented and no lookup is performed.</summary>
+    private static readonly Dictionary<string, (string Cc, string Country, string City, double Lat, double Lon, string Org)> Geo =
+        new(StringComparer.OrdinalIgnoreCase)
+        {
+            ["45.57.40.1"] = ("US", "United States", "Ashburn", 39.04, -77.49, "Demo Cloud"),
+            ["198.38.120.130"] = ("US", "United States", "Dallas", 32.78, -96.80, "Demo CDN"),
+            ["142.250.80.46"] = ("US", "United States", "Mountain View", 37.39, -122.08, "Demo Search"),
+            ["172.217.12.110"] = ("US", "United States", "Los Angeles", 34.05, -118.24, "Demo Video"),
+            ["104.16.132.229"] = ("US", "United States", "San Francisco", 37.77, -122.42, "Demo Edge"),
+            ["52.94.236.248"] = ("US", "United States", "Seattle", 47.61, -122.33, "Demo Storage"),
+            ["13.107.42.14"] = ("US", "United States", "Redmond", 47.67, -122.12, "Demo Office"),
+            ["20.190.159.0"] = ("US", "United States", "Boydton", 36.67, -78.39, "Demo Mail"),
+            ["17.253.144.10"] = ("US", "United States", "Cupertino", 37.32, -122.03, "Demo Phones"),
+            ["157.240.229.35"] = ("IE", "Ireland", "Dublin", 53.35, -6.26, "Demo Social"),
+            ["23.215.0.136"] = ("US", "United States", "New York", 40.71, -74.01, "Demo News"),
+            ["140.82.112.3"] = ("DE", "Germany", "Frankfurt", 50.11, 8.68, "Demo Code"),
+            ["160.79.104.10"] = ("US", "United States", "New York", 40.71, -74.01, "Demo Docs"),
+            ["151.101.1.140"] = ("US", "United States", "San Jose", 37.34, -121.89, "Demo CDN"),
+            ["149.154.167.51"] = ("GB", "United Kingdom", "London", 51.51, -0.13, "Demo Chat"),
+            ["31.13.71.36"] = ("IE", "Ireland", "Dublin", 53.35, -6.26, "Demo Social"),
+            ["185.199.108.153"] = ("NL", "Netherlands", "Amsterdam", 52.37, 4.90, "Demo Pages"),
+            ["155.133.248.34"] = ("SE", "Sweden", "Stockholm", 59.33, 18.07, "Demo Games"),
+            ["8.8.8.8"] = ("US", "United States", "Ashburn", 39.04, -77.49, "Demo DNS"),
+            ["1.1.1.1"] = ("AU", "Australia", "Sydney", -33.87, 151.21, "Demo DNS"),
+            ["162.159.200.1"] = ("US", "United States", "Chicago", 41.88, -87.63, "Demo Time"),
+            ["54.230.10.12"] = ("US", "United States", "Ashburn", 39.04, -77.49, "Demo Cloud"),
+            ["34.120.208.123"] = ("US", "United States", "Kansas City", 39.10, -94.58, "Demo Cloud"),
+            ["185.60.216.35"] = ("IE", "Ireland", "Dublin", 53.35, -6.26, "Demo Social"),
+            ["194.132.197.147"] = ("DE", "Germany", "Berlin", 52.52, 13.40, "Demo Code"),
+            ["103.10.124.1"] = ("SG", "Singapore", "Singapore", 1.35, 103.82, "Demo Games"),
+            ["91.198.174.192"] = ("NL", "Netherlands", "Amsterdam", 52.37, 4.90, "Demo Pages"),
+            ["212.82.100.150"] = ("GB", "United Kingdom", "London", 51.51, -0.13, "Demo Search"),
+            ["49.51.233.10"] = ("SG", "Singapore", "Singapore", 1.35, 103.82, "Demo Cloud"),
+            ["200.147.67.142"] = ("BR", "Brazil", "Sao Paulo", -23.55, -46.63, "Demo Media"),
+        };
+
+    private readonly Database.Store _store;
+    private readonly TrafficAggregator _traffic;
+    private readonly LiveState _live;
+    private readonly DeviceInventory _inventory;
+    private readonly EventStore _events;
+    private readonly Random _random = new(20261213); // fixed seed: the demo looks the same every run
+    private CancellationTokenSource? _stop;
+    private Task? _loop;
+
+    /// <summary>Where the demo puts "home" on the map: Wakulla County's corner of Florida,
+    /// the same spot the Python demo used (28.3, -81.6). Invented coordinates, no real address.</summary>
+    public static (double Lat, double Lon) Home { get; } = (28.3, -81.6);
+
+    /// <summary>The fake WAN public IP the demo shows. An example residential address, never
+    /// routed anywhere; the Python demo used the same trick.</summary>
+    public const string WanIp = "73.211.14.88";
+
+    public DemoData(Database.Store store, TrafficAggregator traffic, LiveState live,
+                    DeviceInventory inventory, EventStore events)
+    {
+        _store = store;
+        _traffic = traffic;
+        _live = live;
+        _inventory = inventory;
+        _events = events;
+    }
+
+    /// <summary>Seeds the history once (idempotent: a second call sees the rows and skips),
+    /// then starts the background generator. Call once.</summary>
+    public void Start()
+    {
+        if (_loop is not null) return;
+        Seed();
+        _stop = new CancellationTokenSource();
+        _loop = Task.Run(() => LoopAsync(_stop.Token));
+    }
+
+    public void Stop()
+    {
+        _stop?.Cancel();
+        try { _loop?.Wait(TimeSpan.FromSeconds(5)); } catch { /* shutting down */ }
+        _loop = null;
+        _stop?.Dispose();
+        _stop = null;
+    }
+
+    // ---------------------------------------------------------------- seeding
+
+    /// <summary>
+    /// Seeds 30 days of history and the inventory. Idempotent: when the traffic table already
+    /// holds rows the seed is skipped, so restarting the console run does not double the data.
+    /// </summary>
+    public void Seed()
+    {
+        var existing = _store.Query("SELECT COUNT(*) FROM traffic;", r => { r.Read(); return r.GetInt64(0); });
+        if (existing > 0) return;
+
+        var now = DateTimeOffset.UtcNow;
+        var nowSec = now.ToUnixTimeSeconds();
+
+        // Devices first: ten fake devices, keyed by fake MACs. Two of them are "new" (seen in
+        // the last day) and two are "returning" (gone for a week, back today) so the panels
+        // have something honest to show.
+        for (var i = 0; i < Clients.Length; i++)
+        {
+            var (name, _, _, _) = Clients[i];
+            var mac = DemoMac(i);
+            var ip = DemoIp(i);
+            var firstSeen = now.AddDays(-(30 - i)); // staggered first sightings
+            var lastSeen = i is 6 or 8 ? now.AddHours(-2)          // new: seen today
+                         : i is 3 or 5 ? now.AddHours(-6)          // returning: back today
+                         : now.AddMinutes(-_random.Next(1, 120)); // steady: seen recently
+            var online = i != 1 && i != 4 && i != 9;               // a few offline
+            _store.Execute("""
+                INSERT INTO devices (mac, name, vendor, first_seen, last_seen, online)
+                VALUES (@mac, @name, @vendor, @first, @last, @online)
+                """,
+                ("@mac", mac), ("@name", name), ("@vendor", DemoVendor(i)),
+                ("@first", firstSeen.ToString("O")), ("@last", lastSeen.ToString("O")),
+                ("@online", online ? 1 : 0));
+            _store.Execute("""
+                INSERT INTO device_ips (mac, ip, first_seen, last_seen) VALUES (@mac, @ip, @first, @last)
+                """,
+                ("@mac", mac), ("@ip", ip),
+                ("@first", firstSeen.ToString("O")), ("@last", lastSeen.ToString("O")));
+        }
+
+        // Remotes: the fake destinations with their fake geolocation, so the country/org/
+        // service breakdowns and the map have data without any mmdb lookup.
+        foreach (var (ip, _, _, _, _) in Destinations)
+        {
+            if (!Geo.TryGetValue(ip, out var geo)) continue;
+            _store.Execute("""
+                INSERT OR REPLACE INTO remotes (ip, cc, country, city, lat, lon, asn, org)
+                VALUES (@ip, @cc, @country, @city, @lat, @lon, @asn, @org)
+                """,
+                ("@ip", ip), ("@cc", geo.Cc), ("@country", geo.Country), ("@city", geo.City),
+                ("@lat", geo.Lat), ("@lon", geo.Lon), ("@asn", (long)(_random.Next(1000, 65000))),
+                ("@org", geo.Org));
+        }
+
+        // Traffic: 30 days of minute rows, then fold them into hourly and daily rows through
+        // the aggregator's own rollup, exactly as production would. 30 days of minutes at this
+        // density is ~430k rows; the import took seconds per million, so this is fine.
+        var weights = Destinations.Select(d => (double)d.Weight).ToArray();
+        var totalWeight = weights.Sum();
+        var deviceWeights = new double[] { 9.0, 3.0, 2.0, 1.5, 0.8, 0.6, 0.3, 0.5, 0.05, 0.02 };
+        var deviceTotal = deviceWeights.Sum();
+        for (var minute = 0; minute < 30 * 24 * 60; minute++)
+        {
+            var t = nowSec - (30 * 24 * 60 - minute) * 60;
+            // Busy hours (evening) carry more traffic than the middle of the night.
+            var hourOfDay = (int)(t % 86400) / 3600;
+            var dayFactor = hourOfDay >= 18 || (hourOfDay >= 7 && hourOfDay <= 9) ? 1.8 : 0.5;
+            var conversations = _random.Next(2, 6);
+            for (var c = 0; c < conversations; c++)
+            {
+                var lan = PickDevice(deviceWeights, deviceTotal);
+                var (destIp, port, proto, _, mult) = PickWeightedDest(weights, totalWeight);
+                var down = (long)(Exponential(400_000 * mult) * dayFactor) + 200;
+                var up = (long)(down * (0.02 + _random.NextDouble() * 0.13)) + 100;
+                _store.Execute("""
+                    INSERT INTO traffic (t, lan, remote, proto, rport, up, down, pkts, flows)
+                    VALUES (@t, @lan, @remote, @proto, @rport, @up, @down, @pkts, 1)
+                    ON CONFLICT (t, lan, remote, proto, rport) DO UPDATE SET
+                        up = up + excluded.up, down = down + excluded.down,
+                        pkts = pkts + excluded.pkts, flows = flows + excluded.flows
+                    """,
+                    ("@t", t / 60 * 60), ("@lan", DemoIp(lan)), ("@remote", destIp),
+                    ("@proto", proto), ("@rport", port), ("@up", up), ("@down", down),
+                    ("@pkts", up / 900 + down / 1200 + 1));
+            }
+        }
+
+        // Fold the minute rows into hourly and daily rows with the production rollup. The
+        // cutoffs mirror IngestHost's hourly pass: everything older than 48h folds hourly,
+        // everything whose day is complete folds daily.
+        _traffic.Rollup(now, olderThan: TimeSpan.FromHours(48), dailyCutoff: TimeSpan.FromDays(7));
+
+        // A few events: firewall denies and router messages, spread over the last day.
+        for (var i = 0; i < 40; i++)
+        {
+            var t = nowSec - _random.Next(0, 86400);
+            var (srcIp, dpt) = DeniedExample();
+            _store.Execute("""
+                INSERT INTO events (t, kind, severity, action, direction, conn, src, dst, proto, spt, dpt, message)
+                VALUES (@t, 'fw', NULL, 'Denied', 'in', 'wan', @src, @dst, @proto, @spt, @dpt, NULL)
+                """,
+                ("@t", t), ("@src", srcIp), ("@dst", WanIp), ("@proto", "TCP"),
+                ("@spt", _random.Next(1024, 65535)), ("@dpt", dpt));
+        }
+        _store.Execute("""
+            INSERT INTO events (t, kind, severity, message) VALUES
+                (@t1, 'event', 5, 'WAN 1 connected'),
+                (@t2, 'event', 6, 'Firmware check: up to date');
+            """,
+            ("@t1", nowSec - 3600), ("@t2", nowSec - 7200));
+    }
+
+    // ---------------------------------------------------------------- the live loop
+
+    private async Task LoopAsync(CancellationToken cancellation)
+    {
+        var tick = 0;
+        while (!cancellation.IsCancellationRequested)
+        {
+            try { await Task.Delay(TimeSpan.FromSeconds(5), cancellation); }
+            catch (OperationCanceledException) { break; }
+            tick++;
+
+            // Live flows: a few conversations per tick, into the aggregator and the live state.
+            for (var i = 0; i < _random.Next(1, 4); i++) AddLiveFlow();
+
+            // Syslog-ish events every ~40 ticks, like the Python demo's periodic messages.
+            if (tick % 40 == 0)
+            {
+                var (srcIp, dpt) = DeniedExample();
+                _events.Add(new SyslogEntry
+                {
+                    Kind = "fw", ReceivedAt = DateTimeOffset.UtcNow, Action = "Denied", Direction = "in",
+                    Conn = "wan", Src = srcIp, Dst = WanIp, Proto = "TCP",
+                    Spt = _random.Next(1024, 65535), Dpt = dpt,
+                });
+            }
+        }
+    }
+
+    /// <summary>One live conversation: picks a device and a destination, writes the flow
+    /// through the aggregator (so the minute rows keep growing) and records it in the live
+    /// state (so top talkers and the ticker move).</summary>
+    public void AddLiveFlow()
+    {
+        var weights = Destinations.Select(d => (double)d.Weight).ToArray();
+        var totalWeight = weights.Sum();
+        var deviceWeights = new double[] { 9.0, 3.0, 2.0, 1.5, 0.8, 0.6, 0.3, 0.5, 0.05, 0.02 };
+        var deviceTotal = deviceWeights.Sum();
+        var lanIndex = PickDevice(deviceWeights, deviceTotal);
+        var (destIp, port, proto, _, mult) = PickWeightedDest(weights, totalWeight);
+        var down = (long)(Exponential(400_000 * mult)) + 200;
+        var up = (long)(down * (0.02 + _random.NextDouble() * 0.13)) + 100;
+        var now = DateTimeOffset.UtcNow;
+
+        var record = new FlowRecord
+        {
+            Src = DemoIp(lanIndex), Dst = destIp,
+            Sport = _random.Next(30000, 65000), Dport = port, Proto = proto,
+            Octets = up, Packets = (int)(up / 900 + 1), RevOctets = down, RevPackets = (int)(down / 1200 + 1),
+        };
+        _traffic.Add(record, now);
+        var classified = TrafficAggregator.Classify(record);
+        if (classified is not null)
+        {
+            var (lan, remote, rport, u, d, _) = classified.Value;
+            _live.AddFlow(new FlowClassification(lan, remote, rport, record.Proto, u, d), now);
+            _live.AddRateBoth(now, u, d);
+        }
+    }
+
+    /// <summary>
+    /// One fake router poll: two WANs and the ten clients, with speeds that wander around
+    /// their bases. The dashboard's live WAN panel and devices-online list read this through
+    /// the same <see cref="RouterState"/> a real poll produces.
+    /// </summary>
+    public RouterState Poll()
+    {
+        var tick = Environment.TickCount / 5000;
+        var clients = new List<ClientInfo>(Clients.Length);
+        var down = 0.0;
+        var up = 0.0;
+        for (var i = 0; i < Clients.Length; i++)
+        {
+            var (name, type, essid, baseKbps) = Clients[i];
+            var spike = (tick / 8 + i) % 7 == 0 ? 3.0 : 1.0; // occasional burst, like the Python demo
+            var d = Math.Max(0, Gaussian(baseKbps, baseKbps * 0.5)) * spike;
+            var u = d * (0.05 + _random.NextDouble() * 0.25);
+            down += d;
+            up += u;
+            clients.Add(new ClientInfo
+            {
+                Ip = DemoIp(i), Name = name, Mac = DemoMac(i), Type = type, Essid = essid,
+                Active = true, DownKbps = Math.Round(d, 1), UpKbps = Math.Round(u, 1),
+                Signal = type == "wireless" ? _random.Next(-70, -35) : null,
+            });
+        }
+        clients.Sort((a, b) => (b.DownKbps + b.UpKbps).CompareTo(a.DownKbps + a.UpKbps));
+        return new RouterState
+        {
+            Ok = true,
+            Updated = DateTimeOffset.UtcNow,
+            Wan =
+            [
+                new WanStatus { Id = 1, Name = "WAN 1 · Cable", Status = "Connected", Led = "green",
+                    Ip = WanIp, Type = "ethernet", Uptime = 86400 * 3 + tick * 5, Enable = true, Priority = 1 },
+                new WanStatus { Id = 2, Name = "WAN 2 · LTE backup", Status = "Standby", Led = "yellow",
+                    Ip = null, Type = "cellular", Uptime = null, Enable = true, Priority = 2 },
+            ],
+            Clients = clients,
+            DownKbps = Math.Round(down, 1),
+            UpKbps = Math.Round(up, 1),
+        };
+    }
+
+    // ---------------------------------------------------------------- helpers
+
+    /// <summary>A fake MAC on the AA:BB:CC:00:00:xx block. Invented; never a real device.</summary>
+    public static string DemoMac(int index) => $"AABBCC0000{index:X2}";
+
+    /// <summary>A fake LAN IP: 192.168.50.(10 + index). The brief allows 192.168.50.x examples.</summary>
+    public static string DemoIp(int index) => $"192.168.50.{10 + index}";
+
+    private static string DemoVendor(int index) => index switch
+    {
+        0 => "Demo Devices Inc.",
+        1 => "Demo Networks Ltd.",
+        2 => "Demo Systems GmbH",
+        3 => "Demo Electronics KK",
+        _ => "Demo Vendor Co.",
+    };
+
+    /// <summary>Picks a device index by weight (the weights array parallels <see cref="Clients"/>).</summary>
+    private int PickDevice(double[] weights, double total)
+    {
+        var roll = _random.NextDouble() * total;
+        var acc = 0.0;
+        for (var i = 0; i < weights.Length; i++)
+        {
+            acc += weights[i];
+            if (roll <= acc) return i;
+        }
+        return weights.Length - 1;
+    }
+
+    private (string Ip, int Port, int Proto, int Weight, double Mult) PickWeightedDest(double[] weights, double total)
+    {
+        var roll = _random.NextDouble() * total;
+        var acc = 0.0;
+        for (var i = 0; i < weights.Length; i++)
+        {
+            acc += weights[i];
+            if (roll <= acc) return Destinations[i];
+        }
+        return Destinations[^1];
+    }
+
+    private double Exponential(double mean) => -mean * Math.Log(1 - _random.NextDouble());
+
+    private double Gaussian(double mean, double sd) =>
+        mean + sd * Math.Sqrt(-2 * Math.Log(1 - _random.NextDouble())) * Math.Cos(2 * Math.PI * _random.NextDouble());
+
+    /// <summary>A fake denied connection for the events: a public source from the demo table
+    /// and a port from the Python demo's deny list.</summary>
+    private (string Ip, int Port) DeniedExample()
+    {
+        var prefixes = new[] { "167.94.138.", "162.142.125.", "45.148.10.", "80.82.77.", "89.248.165.",
+                               "193.163.125.", "185.224.128.", "218.92.0.", "61.177.172.", "222.186.30." };
+        var ports = new[] { 23, 22, 3389, 445, 80, 443, 8080, 1433, 5060, 2323 };
+        return (prefixes[_random.Next(prefixes.Length)] + _random.Next(2, 250), ports[_random.Next(ports.Length)]);
+    }
+
+    public void Dispose() => Stop();
+}
