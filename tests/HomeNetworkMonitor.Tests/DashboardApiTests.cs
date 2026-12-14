@@ -1,5 +1,6 @@
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 using HomeNetworkMonitor.Database;
 using HomeNetworkMonitor.Ingest;
@@ -120,6 +121,15 @@ public class DashboardApiTests : IDisposable
         return harness;
     }
 
+    /// <summary>Serialises a payload exactly as /api/stats does: web defaults plus the explicit
+    /// snake_case policy, so a test sees the same JSON the browser does.</summary>
+    private static string SerialiseAsStats(object payload) =>
+        JsonSerializer.Serialize(payload, new JsonSerializerOptions(JsonSerializerDefaults.Web)
+        {
+            PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower,
+            DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
+        });
+
     [Fact]
     public void Stats_fills_the_panels_from_seeded_data()
     {
@@ -159,7 +169,8 @@ public class DashboardApiTests : IDisposable
     {
         using var h = Seed();
         var payload = DashboardApi.Stats(h.Store, h.Inventory, h.Live, h.Poller, "24h", null);
-        var json = JsonSerializer.Serialize(payload, new JsonSerializerOptions(JsonSerializerDefaults.Web));
+        // Serialised exactly as /api/stats serialises it, so the check sees the real contract.
+        var json = SerialiseAsStats(payload);
 
         // No dotted-quad that is not a version-like or a count. The demo's fake addresses live on
         // 192.168.50.x and 73.211.14.88; a MAC looks like AABBCC0000xx.
@@ -168,6 +179,25 @@ public class DashboardApiTests : IDisposable
         Assert.DoesNotMatch(new Regex(@"\b[A-F0-9]{12}\b"), json);
         Assert.DoesNotContain("\"mac\"", json, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("\"ip\"", json, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public void The_serialised_payload_uses_the_snake_case_names_the_front_end_reads()
+    {
+        using var h = Seed();
+        var payload = DashboardApi.Stats(h.Store, h.Inventory, h.Live, h.Poller, "24h", null);
+        var json = SerialiseAsStats(payload);
+
+        // The front end reads these exact names. A camelCase slip here is the bug the dashboard
+        // had: undefined fields, Invalid Dates, a flat live rate.
+        Assert.Contains("\"live_down_bps\"", json);
+        Assert.Contains("\"live_up_bps\"", json);
+        Assert.Contains("\"window_s\"", json);
+        Assert.Contains("\"first_seen\"", json);
+        Assert.Contains("\"last_seen\"", json);
+        Assert.Contains("\"proto_name\"", json);
+        Assert.Contains("\"down_kbps\"", json);
+        Assert.Contains("\"up_kbps\"", json);
     }
 
     [Fact]
