@@ -342,7 +342,7 @@ public sealed class SitePublisher : IDisposable
             using var response = await _http.PostAsJsonAsync(url, envelope, PushEnvelope.Json, cancellation);
             if (!response.IsSuccessStatusCode)
             {
-                NoteFailure($"{kind}: the site answered {(int)response.StatusCode}.");
+                NoteFailure(kind, $"{kind}: the site answered {(int)response.StatusCode}.");
                 return false;
             }
 
@@ -350,6 +350,7 @@ public sealed class SitePublisher : IDisposable
             {
                 _pushed++;
                 _lastError = null;
+                _warned.Remove(kind); // recovered: the next failure is news again
             }
 
             // The answer may carry history requests. Home only ever sends, so this is the only
@@ -360,7 +361,7 @@ public sealed class SitePublisher : IDisposable
         }
         catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
         {
-            NoteFailure($"{kind}: {ex.Message}");
+            NoteFailure(kind, $"{kind}: {ex.Message}");
             return false;
         }
     }
@@ -430,8 +431,37 @@ public sealed class SitePublisher : IDisposable
         return windows;
     }
 
-    private void NoteFailure(string message)
+    /// <summary>
+    /// Where a push failure is reported beyond the health page. The service points it at its
+    /// logger, so a refused push reaches the Windows event log (the console does not, when it runs
+    /// as a service). Null in tests that do not care.
+    /// </summary>
+    public Action<string>? OnWarning { get; set; }
+
+    /// <summary>How often the same failure is warned about again while it persists.</summary>
+    internal static readonly TimeSpan RepeatWarningAfter = TimeSpan.FromMinutes(15);
+    private readonly Dictionary<string, (string Message, DateTimeOffset At)> _warned = [];
+
+    /// <summary>Warns once when a kind starts failing or its failure changes, then at most every
+    /// <see cref="RepeatWarningAfter"/> while it persists - a site down for an hour is four
+    /// lines, not a hundred and twenty.</summary>
+    private void Warn(string kind, string message)
     {
+        var now = DateTimeOffset.UtcNow;
+        bool say;
+        lock (_gate)
+        {
+            say = !_warned.TryGetValue(kind, out var last) || last.Message != message || now - last.At >= RepeatWarningAfter;
+            if (say) _warned[kind] = (message, now);
+        }
+        if (say) OnWarning?.Invoke($"Website push failed: {message}");
+    }
+
+    private void NoteFailure(string message) => NoteFailure("tick", message);
+
+    private void NoteFailure(string kind, string message)
+    {
+        Warn(kind, message);
         lock (_gate)
         {
             _failed++;
@@ -538,19 +568,29 @@ public sealed class SitePublisher : IDisposable
         // The MAC and IP are read out first, then the keys are derived: DeviceKeys.For reads the
         // secret from the store, and the store disposes the previous reader when a new query
         // opens - deriving inside this read would close this reader mid-loop.
+        // One row per device: its newest IP. A device the router lists with several IPs in one
+        // poll has them all at the same last_seen; the tie is broken by the IP itself, so the
+        // pick is stable from push to push. (Two rows for one device_key made the site's unique
+        // key refuse the whole push - every push, since the tie never goes away.)
         var rows = _store.Query("""
-            SELECT d.mac, i.ip
+            SELECT d.mac,
+                   (SELECT i.ip FROM device_ips i WHERE i.mac = d.mac
+                    ORDER BY i.last_seen DESC, i.ip LIMIT 1) ip
             FROM devices d
-            JOIN device_ips i ON i.mac = d.mac
-              AND i.last_seen = (SELECT MAX(last_seen) FROM device_ips WHERE mac = d.mac)
             ORDER BY d.last_seen DESC;
             """, r =>
             {
                 var rows = new List<(string Mac, string Ip)>();
+                var seen = new HashSet<string>(StringComparer.Ordinal);
                 while (r.Read())
                 {
-                    var mac = DeviceInventory.NormalizeMac(r.GetString(0));
-                    if (mac is null) continue; // not six byte pairs: not a device the site can key on
+                    if (r.IsDBNull(1)) continue;
+                    var key = r.GetString(0);
+                    // A legacy stand-in is keyed by an IP, and some IPs (12 digits once the dots
+                    // go) would pass as a MAC: it is not a device the site can key on.
+                    if (Store.IsLegacyDeviceKey(key)) continue;
+                    var mac = DeviceInventory.NormalizeMac(key);
+                    if (mac is null || !seen.Add(mac)) continue; // not six byte pairs, or already sent
                     rows.Add((mac, r.GetString(1)));
                 }
                 return rows;
@@ -771,6 +811,11 @@ public sealed class SitePublisher : IDisposable
         return [.. online, .. traffic.Where(d => !seen.Contains(d.DeviceKey))];
     }
 
+    /// <summary>The device's MAC when it is a real one; null for a legacy stand-in (keyed by an
+    /// IP) or anything else DeviceKeys cannot key - which would throw and fail the whole push.</summary>
+    private static string? RealMac(string? key) =>
+        key is null || Store.IsLegacyDeviceKey(key) || DeviceInventory.NormalizeMac(key) is null ? null : key;
+
     private IReadOnlyList<PushDevice> DeviceRows(long since, long? until = null, bool? online = null)
     {
         var rows = _store.Query("SELECT lan, SUM(up) up, SUM(down) down, SUM(flows) flows, " +
@@ -786,7 +831,7 @@ public sealed class SitePublisher : IDisposable
         // Names and keys are resolved after the reader is closed: NameOf and DeviceForIp run their
         // own queries, and the store disposes the previous reader when a new one opens.
         return [.. rows
-            .Select(d => (Row: d, Name: _inventory.NameOf(d.Lan), Mac: _store.DeviceForIp(d.Lan)))
+            .Select(d => (Row: d, Name: _inventory.NameOf(d.Lan), Mac: RealMac(_store.DeviceForIp(d.Lan))))
             .Where(d => !string.IsNullOrWhiteSpace(d.Name))
             .Select(d => new PushDevice
             {

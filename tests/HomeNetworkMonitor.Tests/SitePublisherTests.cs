@@ -531,6 +531,34 @@ public class SitePublisherTests : IDisposable
     }
 
     [Fact]
+    public void The_addresses_push_carries_one_row_per_device_and_never_a_legacy_stand_in()
+    {
+        // The router can list one MAC with several IPs in the same poll: they share the newest
+        // last_seen. Two rows for one device_key made the site refuse the whole push, every
+        // time. One row per device, the tie broken by the IP so the pick is stable.
+        using var publisher = Publisher();
+        var at = new DateTimeOffset(2026, 12, 14, 12, 0, 0, TimeSpan.Zero);
+        _store.TouchDevice("02005E005301", "192.0.2.21", at);
+        _store.TouchDevice("02005E005301", "192.0.2.20", at);
+        _store.TouchDevice("02005E005301", "192.0.2.22", at);
+        _store.TouchDevice("02005E005302", "192.0.2.30", at.AddMinutes(-5));
+        _store.TouchDevice("02005E005302", "192.0.2.31", at);
+        // A legacy stand-in, keyed by its IP: not a device the site can key on.
+        _store.Execute("INSERT INTO devices (mac, first_seen, last_seen, online) VALUES ('198.51.100.7', @t, @t, 0)",
+            ("@t", at.ToString("O")));
+        _store.Execute("INSERT INTO device_ips (mac, ip, first_seen, last_seen) VALUES ('198.51.100.7', '198.51.100.7', @t, @t)",
+            ("@t", at.ToString("O")));
+
+        var devices = publisher.BuildAddresses().Devices;
+
+        Assert.Equal(2, devices.Count);
+        Assert.Equal(devices.Count, devices.Select(d => d.DeviceKey).Distinct().Count());
+        Assert.Equal("192.0.2.20", devices.Single(d => d.Mac == "02005E005301").Ip);
+        Assert.Equal("192.0.2.31", devices.Single(d => d.Mac == "02005E005302").Ip);
+        Assert.DoesNotContain(devices, d => d.Ip == "198.51.100.7");
+    }
+
+    [Fact]
     public async Task A_failed_addresses_push_is_retried_on_the_next_tick()
     {
         Seed();
@@ -551,17 +579,22 @@ public class SitePublisherTests : IDisposable
                 };
         };
         using var publisher = SeededPublisher();
+        var warnings = new List<string>();
+        publisher.OnWarning = warnings.Add;
         publisher.ApplySettings();
 
         await publisher.TickForTestAsync(CancellationToken.None);
-        // The addresses push was sent and refused: it is in the record, and the push is counted
-        // as failed.
+        // The addresses push was sent and refused: it is in the record, the push is counted as
+        // failed, and the refusal is warned about - the event log is where it shows.
         Assert.Contains(_site.Received, r => r.Kind == PushKinds.Addresses);
+        Assert.Equal(["Website push failed: addresses: the site answered 500."], warnings);
         Assert.True(publisher.Status.Failed > 0);
         // The list was never marked as sent, so the next tick tries again - even though the
         // five-minute floor has not passed and nothing in the inventory changed.
         await publisher.TickForTestAsync(CancellationToken.None);
         Assert.Equal(2, _site.Received.Count(r => r.Kind == PushKinds.Addresses));
+        // The same failure again is not warned about again (a stuck site is not a flood).
+        Assert.Single(warnings);
     }
 
     [Fact]

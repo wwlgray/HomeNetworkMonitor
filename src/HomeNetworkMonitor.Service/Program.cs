@@ -278,6 +278,8 @@ if (builder.Environment.IsDevelopment())
     builder.Configuration["ContentRoot"] = AppContext.BaseDirectory;
 
 var app = builder.Build();
+// A failed or refused website push reaches the event log, not just the health page.
+publisher.OnWarning = message => app.Logger.LogWarning("{Message}", message);
 
 app.Use(async (context, next) =>
 {
