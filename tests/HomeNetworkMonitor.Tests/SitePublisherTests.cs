@@ -240,6 +240,34 @@ public class SitePublisherTests : IDisposable
     }
 
     [Fact]
+    public void The_snapshot_carries_what_the_devices_tab_and_wan_cards_show()
+    {
+        // The site's Devices tab sorts online devices by live speed and shows vendor and tags; its
+        // Devices online card splits wired from wireless; its WAN cards show type and uptime.
+        Seed();
+        using var publisher = Publisher();
+        var state = _poller.Last;
+        var client = state.Clients.First(c => DeviceInventory.NormalizeMac(c.Mac) is not null);
+        var mac = DeviceInventory.NormalizeMac(client.Mac)!;
+        _store.SetDeviceTags(mac, ["kids", "tv"]);
+
+        var snapshot = publisher.BuildSnapshot(_demo.SeededAt);
+
+        var row = snapshot.Devices.Single(d => d.DeviceKey == DeviceKeys.For(_store, mac));
+        Assert.Equal((client.DownKbps + client.UpKbps) * 1000, row.RateBps);
+        Assert.NotNull(row.ConnType);
+        Assert.NotNull(row.Vendor);
+        Assert.Equal(client.Type, row.ConnType);
+        Assert.Equal(["kids", "tv"], row.Tags!.OrderBy(t => t));
+        Assert.Equal(_store.Devices().Single(d => d.Mac == mac).Vendor, row.Vendor);
+        Assert.Equal(state.Wan.Select(w => (w.Id, w.Type, w.Uptime)),
+                     snapshot.Router_.Wan.Select(w => (w.Id, w.Type, w.Uptime)));
+        // Rollup rows stay plain numbers: a window has no live speed.
+        var rollup = publisher.BuildRollup(_demo.SeededAt);
+        Assert.All(rollup.Devices, d => Assert.Null(d.RateBps));
+    }
+
+    [Fact]
     public void A_default_snapshot_carries_companies_map_points_services_and_hosts_at_any_second()
     {
         // The site's map and panels drew nothing: the 30-second window missed the minute-stamped

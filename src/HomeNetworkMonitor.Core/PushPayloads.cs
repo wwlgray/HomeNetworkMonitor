@@ -248,6 +248,25 @@ public sealed record PushDevice
     /// <summary>Online at the time of the snapshot. Rollups leave it null: a window has no
     /// moment to be online at.</summary>
     public bool? Online { get; init; }
+
+    /// <summary>The maker, from the MAC's vendor prefix (a company name, not an address).
+    /// Snapshot rows only.</summary>
+    [JsonPropertyName("vendor")]
+    public string? Vendor { get; init; }
+
+    /// <summary>The owner's tags for the device. Snapshot rows only.</summary>
+    [JsonPropertyName("tags")]
+    public IReadOnlyList<string>? Tags { get; init; }
+
+    /// <summary>The device's live speed (bits per second, both directions) from the router's
+    /// client list. Snapshot rows of online devices only.</summary>
+    [JsonPropertyName("rate_bps")]
+    public double? RateBps { get; init; }
+
+    /// <summary>How it is connected, as the router says ("ethernet", "wireless"). Snapshot rows
+    /// of online devices only.</summary>
+    [JsonPropertyName("conn_type")]
+    public string? ConnType { get; init; }
 }
 
 /// <summary>

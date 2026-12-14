@@ -138,4 +138,11 @@ public sealed record SnapshotWan
 
     [JsonPropertyName("up_kbps")]
     public double UpKbps { get; init; }
+    /// <summary>The connection type the router reports ("ethernet", "cellular"...).</summary>
+    [JsonPropertyName("type")]
+    public string? Type { get; init; }
+
+    /// <summary>How long the WAN has been up, in seconds, when the router says.</summary>
+    [JsonPropertyName("uptime")]
+    public long? Uptime { get; init; }
 }

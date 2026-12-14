@@ -574,6 +574,8 @@ public sealed class SitePublisher : IDisposable
                     Ip = w.Ip,
                     DownKbps = w.DownKbps,
                     UpKbps = w.UpKbps,
+                    Type = w.Type,
+                    Uptime = w.Uptime,
                 })],
                 // The Total card's own number: the sum of the WAN rates when the router gives
                 // them, else the clients' live speeds - so the site and home show the same total.
@@ -848,12 +850,24 @@ public sealed class SitePublisher : IDisposable
     /// </summary>
     private IReadOnlyList<PushDevice> SnapshotDeviceRows(long since, RouterState state)
     {
-        var traffic = DeviceRows(since, online: false).ToList();
+        // The inventory's vendor and tags ride on every snapshot row, keyed the same way, so the
+        // site's Devices tab shows what home's does. Neither is an address.
+        var known = new Dictionary<string, (string? Vendor, string[] Tags)>(StringComparer.Ordinal);
+        var vendors = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var d in _store.Devices())
+        {
+            if (RealMac(d.Mac) is not { } realMac) continue;
+            var vendor = string.IsNullOrWhiteSpace(d.Vendor) ? null : d.Vendor.Trim();
+            if (vendor is not null) vendors[realMac] = vendor;
+            known.TryAdd(DeviceKeys.For(_store, realMac), (vendor, [.. Store.ParseTags(d.Tags)]));
+        }
+        PushDevice Describe(PushDevice row) => known.TryGetValue(row.DeviceKey, out var k)
+            ? row with { Vendor = k.Vendor, Tags = k.Tags.Length > 0 ? k.Tags : null }
+            : row;
+
+        var traffic = DeviceRows(since, online: false).Select(Describe).ToList();
         if (!state.Ok) return traffic;
 
-        var vendors = _store.Devices()
-            .Where(d => !string.IsNullOrWhiteSpace(d.Vendor))
-            .ToDictionary(d => d.Mac, d => d.Vendor!, StringComparer.OrdinalIgnoreCase);
         var trafficByKey = traffic
             .Where(d => d.DeviceKey.Length > 0)
             .GroupBy(d => d.DeviceKey)
@@ -870,7 +884,7 @@ public sealed class SitePublisher : IDisposable
                 ?? _inventory.NameOf(client.Ip)
                 ?? (vendors.TryGetValue(mac, out var vendor) ? vendor : null)
                 ?? "Unnamed device";
-            online.Add(new PushDevice
+            online.Add(Describe(new PushDevice
             {
                 DeviceKey = key,
                 Name = name.Trim(),
@@ -879,7 +893,10 @@ public sealed class SitePublisher : IDisposable
                 Flows = moved?.Flows ?? 0,
                 Remotes = moved?.Remotes ?? 0,
                 Online = true,
-            });
+                // The router reports kbps; the page reads bits per second.
+                RateBps = (client.DownKbps + client.UpKbps) * 1000,
+                ConnType = string.IsNullOrWhiteSpace(client.Type) ? null : client.Type,
+            }));
         }
         return [.. online, .. traffic.Where(d => !seen.Contains(d.DeviceKey))];
     }
