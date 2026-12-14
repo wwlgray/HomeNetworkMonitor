@@ -207,9 +207,13 @@ public class SitePublisherTests : IDisposable
 
         // The picture: totals, named devices, orgs, points, timeline, the WAN's public address.
         // The window is the last 30 seconds, and the demo's minute rows are bucketed at minute
-        // boundaries - a row can land just outside. Widen the window to cover the whole minute so
-        // the payload is not empty by luck of the clock.
-        var wide = publisher.BuildSnapshot(DateTimeOffset.UtcNow, windowSeconds: 120);
+        // boundaries - a row can land just outside. Widen the window to cover the whole minute
+        // so the payload is not empty by luck of the clock. The seed's newest minute row is
+        // bucketed at or before the seed's own now, and a slow machine can spend seconds between
+        // the seed and the build, so the window starts from the seed's timestamp, not the build's:
+        // measured from the build's now, a 120-second window can miss the newest row entirely.
+        var seededAt = DateTimeOffset.UtcNow;
+        var wide = publisher.BuildSnapshot(seededAt, windowSeconds: 120);
         Assert.True(wide.Totals.UpBytes > 0);
         Assert.True(wide.Totals.DownBytes > 0);
         Assert.NotEmpty(wide.Devices);
