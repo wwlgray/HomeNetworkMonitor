@@ -307,6 +307,156 @@ public class SitePublisherTests : IDisposable
         }
     }
 
+    // ---------------------------------------------------------------- the addresses payload
+
+    [Fact]
+    public void The_addresses_payload_carries_the_inventory_and_only_the_inventory()
+    {
+        Seed();
+        using var publisher = Publisher();
+
+        var push = publisher.BuildAddresses();
+        var json = PushPayloadJson.Write(push);
+
+        // One row per device, keyed by MAC, with the IP the device holds now.
+        Assert.NotEmpty(push.Devices);
+        Assert.Equal(push.Devices.Select(d => d.DeviceId).Distinct().Count(), push.Devices.Count);
+        Assert.All(push.Devices, d =>
+        {
+            Assert.Equal(d.Mac, d.DeviceId); // the device_id is the MAC
+            Assert.Matches(@"^[0-9A-F]{12}$", d.Mac); // canonical: upper-case hex, no separators
+            Assert.Matches(@"^\d{1,3}(\.\d{1,3}){3}$", d.Ip);
+        });
+        // A known device from the demo crossed, with its address.
+        Assert.Contains(push.Devices, d => d.DeviceId == DemoData.DemoMac(0) && d.Ip == DemoData.DemoIp(0));
+        // And the payload carries nothing the inventory does not: no totals, no orgs, no points.
+        Assert.DoesNotContain("up_bytes", json);
+        Assert.DoesNotContain("org", json);
+    }
+
+    [Fact]
+    public void A_device_that_moved_address_sends_the_one_it_holds_now()
+    {
+        var store = FreshStore();
+        using (store)
+        {
+            var now = DateTimeOffset.UtcNow;
+            store.Execute("INSERT INTO devices (mac, name, vendor, first_seen, last_seen, online) " +
+                "VALUES ('AABBCC00000A', 'Desk-Top', 'Demo Devices Inc.', @f, @f, 1)", ("@f", now.ToString("O")));
+            store.Execute("INSERT INTO device_ips (mac, ip, first_seen, last_seen) " +
+                "VALUES ('AABBCC00000A', '192.168.50.10', @f, @f)", ("@f", now.ToString("O")));
+            store.Execute("INSERT INTO device_ips (mac, ip, first_seen, last_seen) " +
+                "VALUES ('AABBCC00000A', '192.168.50.77', @f, @f)", ("@f", now.AddMinutes(1).ToString("O")));
+
+            var inventory = new DeviceInventory(store);
+            using var publisher = new SitePublisher(store, new IngestHost(store, new GeoIp(
+                Path.Combine(Path.GetTempPath(), $"hnm-geo-{Guid.NewGuid():N}")), new LiveState()),
+                inventory, new FakeRouterPoller(store, inventory), new HttpClient(new FakeSite()));
+
+            var row = Assert.Single(publisher.BuildAddresses().Devices);
+            Assert.Equal("192.168.50.77", row.Ip); // the most recent sighting, not the first
+        }
+    }
+
+    [Fact]
+    public async Task The_addresses_push_goes_when_the_inventory_changes_and_waits_otherwise()
+    {
+        Seed();
+        _store.SetSetting(SettingsStore.SiteUrlKey, "https://kuntrykreations.com");
+        using var publisher = SeededPublisher();
+        publisher.ApplySettings();
+
+        // First tick: the inventory has never been sent, so the addresses go with it.
+        await publisher.TickForTestAsync(CancellationToken.None);
+        Assert.Single(_site.Received, r => r.Kind == PushKinds.Addresses);
+
+        // Second tick, nothing changed: the five-minute floor holds it back.
+        await publisher.TickForTestAsync(CancellationToken.None);
+        Assert.Single(_site.Received, r => r.Kind == PushKinds.Addresses);
+
+        // Third tick, a device joined: the change pushes immediately, floor or no floor.
+        _inventory.ApplyClients(
+        [
+            new ClientInfo { Ip = "192.168.50.60", Mac = "AABBCC0000F0", Name = "New-Phone" },
+        ], DateTimeOffset.UtcNow);
+        await publisher.TickForTestAsync(CancellationToken.None);
+        Assert.Equal(2, _site.Received.Count(r => r.Kind == PushKinds.Addresses));
+        var last = _site.Received.Last(r => r.Kind == PushKinds.Addresses);
+        var payload = JsonNode.Parse(last.Body)!["payload"]!.GetValue<string>();
+        var devices = JsonNode.Parse(payload)!["devices"]!.AsArray();
+        Assert.Contains(devices!, d => d!["device_id"]!.GetValue<string>() == "AABBCC0000F0");
+    }
+
+    [Fact]
+    public async Task A_failed_addresses_push_is_retried_on_the_next_tick()
+    {
+        Seed();
+        _store.SetSetting(SettingsStore.SiteUrlKey, "https://kuntrykreations.com");
+        // The site accepts the rollup and the snapshot, then refuses the addresses.
+        _site.Answer = request =>
+        {
+            var body = request.Content!.ReadAsStringAsync().GetAwaiter().GetResult();
+            var kind = JsonNode.Parse(body)?["kind"]?.GetValue<string>() ?? "";
+            return kind == PushKinds.Addresses
+                ? new HttpResponseMessage(HttpStatusCode.InternalServerError)
+                {
+                    Content = new StringContent("nope", Encoding.UTF8, "text/plain"),
+                }
+                : new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent("""{"accepted":true}""", Encoding.UTF8, "application/json"),
+                };
+        };
+        using var publisher = SeededPublisher();
+        publisher.ApplySettings();
+
+        await publisher.TickForTestAsync(CancellationToken.None);
+        // The addresses push was sent and refused: it is in the record, and the push is counted
+        // as failed.
+        Assert.Contains(_site.Received, r => r.Kind == PushKinds.Addresses);
+        Assert.True(publisher.Status.Failed > 0);
+        // The list was never marked as sent, so the next tick tries again - even though the
+        // five-minute floor has not passed and nothing in the inventory changed.
+        await publisher.TickForTestAsync(CancellationToken.None);
+        Assert.Equal(2, _site.Received.Count(r => r.Kind == PushKinds.Addresses));
+    }
+
+    [Fact]
+    public void Only_the_addresses_kind_carries_IPs_and_MACs()
+    {
+        Seed();
+        using var publisher = Publisher();
+
+        // The three kinds that must stay address-free. The snapshot and rollup are built over the
+        // seeded demo; the events batch is mapped from a synthetic entry whose source and
+        // destination are LAN and private addresses.
+        var snapshot = PushPayloadJson.Write(publisher.BuildSnapshot(DateTimeOffset.UtcNow, windowSeconds: 120));
+        var rollup = PushPayloadJson.Write(publisher.BuildRollup(DateTimeOffset.UtcNow));
+        // Entry's src is the LAN address 192.168.50.10 and its dst is public: the mapped event
+        // must carry neither.
+        var events = PushPayloadJson.Write(new EventsPush
+        {
+            Events = [publisher.ToSnapshotEvent(Entry(dst: "45.57.40.1"))],
+        });
+
+        // The addresses kind is the one that carries them, and it carries exactly what it should.
+        var addresses = PushPayloadJson.Write(publisher.BuildAddresses());
+        Assert.Contains("192.168.50.", addresses);
+        Assert.Matches(new Regex(@"[0-9A-F]{12}", RegexOptions.IgnoreCase), addresses);
+
+        var lanIp = new Regex(@"192\.168\.50\.\d+");
+        var mac = new Regex(@"[0-9A-F]{12}", RegexOptions.IgnoreCase);
+        var colonMac = new Regex(@"[0-9A-F]{2}:[0-9A-F]{2}:[0-9A-F]{2}:[0-9A-F]{2}:[0-9A-F]{2}:[0-9A-F]{2}",
+            RegexOptions.IgnoreCase);
+        foreach (var (kind, json) in new[] { (PushKinds.Snapshot, snapshot), (PushKinds.Rollup, rollup),
+            (PushKinds.Events, events) })
+        {
+            Assert.False(lanIp.IsMatch(json), $"{kind} carried a LAN IP");
+            Assert.False(mac.IsMatch(json), $"{kind} carried a MAC");
+            Assert.False(colonMac.IsMatch(json), $"{kind} carried a colon-separated MAC");
+        }
+    }
+
     // ---------------------------------------------------------------- events
 
     [Fact]
@@ -524,9 +674,10 @@ public class SitePublisherTests : IDisposable
 
         await publisher.TickForTestAsync(CancellationToken.None);
         var (pushed, failed, lastError, lastSnapshot, lastRollup) = publisher.Status;
-        // The rollup, the snapshot, and the demo's seeded events - the backlog rides the first
-        // tick instead of waiting out the batch interval.
-        Assert.Equal(3, pushed);
+        // The rollup, the snapshot, the addresses (the inventory changed since the last send),
+        // and the demo's seeded events - the backlog rides the first tick instead of waiting out
+        // the batch interval.
+        Assert.Equal(4, pushed);
         Assert.Equal(0, failed);
         Assert.Null(lastError);
         Assert.True(lastSnapshot > DateTimeOffset.MinValue);

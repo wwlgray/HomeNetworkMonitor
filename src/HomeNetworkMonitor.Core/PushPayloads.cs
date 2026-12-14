@@ -7,24 +7,31 @@ namespace HomeNetworkMonitor.Core;
 /// What the service sends the website, and what the website stores. The envelope (<c>PushEnvelope</c>)
 /// carries the kind, the timestamp, the nonce and the signature; this file is the payload inside it.
 ///
-/// Three kinds, one endpoint:
+/// Four kinds, one endpoint:
 ///   - <c>snapshot</c>: the picture of the network right now, every 30 seconds;
 ///   - <c>rollup</c>: five minutes of totals, every five minutes, so the site keeps a history
 ///     without keeping every snapshot;
-///   - <c>events</c>: firewall and syslog lines as they happen.
+///   - <c>events</c>: firewall and syslog lines as they happen;
+///   - <c>addresses</c>: the device inventory's addresses - one row per device and IP - sent when
+///     the inventory changes and otherwise at most every five minutes.
 ///
 /// Plus <c>history</c>, which home uploads in answer to a request the site filed: the same rollup
 /// shape covering a range older than the site's retention.
 ///
-/// The hard rule every payload here carries: NO MACs, and NO IPs except the ones that are already
-/// public or already shown on the page. Devices are named, remote hosts are companies and
-/// countries. The eye button is the only way an address leaves home, and it is not this channel.
+/// The hard rule every payload except <c>addresses</c> carries: NO MACs, and NO IPs except the
+/// ones that are already public or already shown on the page. Devices are named, remote hosts are
+/// companies and countries. <c>addresses</c> is the one deliberate exception: the design says home
+/// sends the site everything a remote viewer needs, IP and MAC included, so the site can show an
+/// address to an administrator on demand. It is a separate kind for exactly that reason - the
+/// snapshot, rollup and event payloads stay address-free, and the site reads the address table
+/// only through its admin-only reveal endpoint, one value per call.
 /// </summary>
 public static class PushKinds
 {
     public const string Snapshot = "snapshot";
     public const string Rollup = "rollup";
     public const string Events = "events";
+    public const string Addresses = "addresses";
     public const string History = "history";
 
     /// <summary>The snapshot window the publisher reports: the numbers cover the last 30 seconds.</summary>
@@ -200,6 +207,36 @@ public sealed record PushDevice
     /// <summary>Online at the time of the snapshot. Rollups leave it null: a window has no
     /// moment to be online at.</summary>
     public bool? Online { get; init; }
+}
+
+/// <summary>
+/// The addresses push: every device in the inventory with its current IP and MAC. This is the one
+/// payload that carries addresses - the design says home sends the site everything a remote viewer
+/// needs, IP and MAC included, so the site can show an address to an administrator on demand. The
+/// snapshot, rollup and event payloads stay address-free; the site stores these rows and reads them
+/// only through its admin-only reveal endpoint, one value per call.
+/// </summary>
+public sealed record AddressesPush
+{
+    public IReadOnlyList<PushAddress> Devices { get; init; } = [];
+}
+
+/// <summary>
+/// One device's addresses. <c>device_id</c> is the MAC in canonical form (upper-case hex, no
+/// separators): it is the inventory's key, and it is what the site's reveal endpoint looks a
+/// device up by. One entry per device - the IP it holds now, the one with the most recent
+/// sighting - and the site keeps one row per device_id.
+/// </summary>
+public sealed record PushAddress
+{
+    [JsonPropertyName("device_id")]
+    public required string DeviceId { get; init; }
+
+    [JsonPropertyName("ip")]
+    public required string Ip { get; init; }
+
+    [JsonPropertyName("mac")]
+    public required string Mac { get; init; }
 }
 
 /// <summary>One company's numbers for a window.</summary>

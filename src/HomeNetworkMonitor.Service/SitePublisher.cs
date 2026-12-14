@@ -46,6 +46,10 @@ public sealed class SitePublisher : IDisposable
     /// push per line.</summary>
     public static readonly TimeSpan EventBatchInterval = TimeSpan.FromSeconds(10);
 
+    /// <summary>How long the addresses push waits when nothing changed: the inventory is sent as
+    /// soon as it changes, and otherwise at most this often.</summary>
+    public static readonly TimeSpan AddressesInterval = TimeSpan.FromMinutes(5);
+
     /// <summary>The most events one push carries. A burst beyond this is truncated and the site is
     /// told, rather than the push growing without bound.</summary>
     public const int MaxEventsPerPush = 200;
@@ -85,6 +89,12 @@ public sealed class SitePublisher : IDisposable
     private DateTimeOffset _lastRollupSentAt = DateTimeOffset.MinValue;
     private DateTimeOffset _lastSnapshotAt = DateTimeOffset.MinValue;
     private DateTimeOffset _lastEventPushAt = DateTimeOffset.MinValue;
+    private DateTimeOffset _lastAddressesAt = DateTimeOffset.MinValue;
+    // The addresses list as last successfully sent, in wire order. The publisher compares the
+    // inventory against it to decide whether the list changed: a change pushes immediately, and
+    // an unchanged list waits out the five-minute floor. Guarded by _gate like the other
+    // cadence state. Null until the first successful send.
+    private List<PushAddress>? _lastSentAddresses;
     // Set when the test fixture seeds events. The publisher does not know the fixture's clock
     // from its own, so it does not guess: a seeded backlog is pushed on the first tick.
     private volatile bool _eventsSeeded;
@@ -266,6 +276,27 @@ public sealed class SitePublisher : IDisposable
         else
         {
             return;
+        }
+
+        // Then the addresses: the one payload that carries IPs and MACs. It goes when the
+        // inventory changed since the last successful send, and otherwise at most every five
+        // minutes. A failed send leaves the list unmarked, so the next tick retries it.
+        var addresses = BuildAddresses().Devices;
+        List<PushAddress>? lastSent;
+        lock (_gate) lastSent = _lastSentAddresses;
+        var changed = lastSent is null || !AddressesEqual(lastSent, addresses);
+        if (changed || now - _lastAddressesAt >= AddressesInterval)
+        {
+            if (await SendAsync(PushKinds.Addresses, PushPayloadJson.Write(new AddressesPush { Devices = addresses }),
+                    url, key, cancellation))
+            {
+                lock (_gate)
+                {
+                    _lastAddressesAt = now;
+                    _lastSentAddresses = [.. addresses];
+                    _backoff = RetryFloor;
+                }
+            }
         }
 
         // Events last: they ride along on the same connection, and a batch is only sent when one
@@ -473,6 +504,45 @@ public sealed class SitePublisher : IDisposable
             Source = source,
         };
     }
+
+    /// <summary>
+    /// The addresses push: one row per device in the inventory, keyed by MAC, with the IP the
+    /// device holds now and its MAC. This is the only payload that carries addresses - the design
+    /// says home sends the site everything a remote viewer needs - and the site reads the rows it
+    /// stores only through its admin-only reveal endpoint, one value per call.
+    ///
+    /// The MAC is the device_id: it is the inventory's key, and it is what the site looks a device
+    /// up by. The IP is the one with the most recent sighting, so a device that moved address shows
+    /// where it is now. A device with no IP yet has no row to send: there is nothing to reveal.
+    /// </summary>
+    internal AddressesPush BuildAddresses()
+    {
+        var rows = _store.Query("""
+            SELECT d.mac, i.ip
+            FROM devices d
+            JOIN device_ips i ON i.mac = d.mac
+              AND i.last_seen = (SELECT MAX(last_seen) FROM device_ips WHERE mac = d.mac)
+            ORDER BY d.last_seen DESC;
+            """, r =>
+            {
+                var rows = new List<PushAddress>();
+                while (r.Read())
+                {
+                    var mac = DeviceInventory.NormalizeMac(r.GetString(0));
+                    if (mac is null) continue; // not six byte pairs: not a device the site can key on
+                    rows.Add(new PushAddress { DeviceId = mac, Ip = r.GetString(1), Mac = mac });
+                }
+                return rows;
+            });
+        return new AddressesPush { Devices = rows };
+    }
+
+    /// <summary>True when two address lists carry the same rows in the same order. Order matters
+    /// because the list is compared against what was last sent: a reordered list is a change, and
+    /// sending it again is harmless.</summary>
+    private static bool AddressesEqual(List<PushAddress> a, IReadOnlyList<PushAddress> b) =>
+        a.Count == b.Count && !a.Where((x, i) =>
+            x.DeviceId != b[i].DeviceId || x.Ip != b[i].Ip || x.Mac != b[i].Mac).Any();
 
     /// <summary>Drains the event store into a bounded batch. The cap is the honest part: a burst
     /// beyond it is dropped and counted, and the payload says so rather than pretending.</summary>
