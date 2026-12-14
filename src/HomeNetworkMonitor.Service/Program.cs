@@ -52,6 +52,8 @@ Directory.CreateDirectory(dataDirectory);
 var store = new Store(Path.Combine(dataDirectory, "homenetworkmonitor.db"));
 builder.Services.AddSingleton(store);
 
+// The website push (phase 3). Off until a site URL is configured in Settings; ApplySettings is
+// called at start and after every settings save, so turning pushing on needs no restart.
 // Demo mode: synthetic data in the throwaway database this run was started with. Same switch the
 // Python collector used - the HNM_DEMO environment variable, or --demo on the command line. The
 // production service never sets either; the runbook says the console demo run does.
@@ -188,6 +190,12 @@ void ApplyRouterSettings()
     Console.WriteLine($"Router backend: peplink, polling {address}.");
 }
 if (!demoMode) ApplyRouterSettings();
+
+// The website push (phase 3). Off until a site URL is configured in Settings; ApplySettings is
+// called again after every settings save, so turning pushing on needs no restart.
+var publisher = new SitePublisher(store, ingest, inventory, routerPoller);
+publisher.ApplySettings(); // reads the stored site URL, if any
+builder.Services.AddSingleton(publisher);
 
 if (demoMode)
 {
@@ -361,8 +369,9 @@ app.MapPost("/settings", async (HttpContext context, Store store) =>
         }
     }
     // Router settings can change the backend the poller talks to: rebuild it here so the next
-    // poll already uses the new address, credentials or certificate setting.
-    if (problems.Count == 0) ApplyRouterSettings();
+    // poll already uses the new address, credentials or certificate setting. The website push
+    // reads its own settings here too, so saving the site URL needs no restart.
+    if (problems.Count == 0) { ApplyRouterSettings(); publisher.ApplySettings(); }
     return problems.Count == 0
         ? Results.LocalRedirect("/settings?saved=1")
         : Results.LocalRedirect("/settings?error=" + Uri.EscapeDataString(string.Join(" ", problems)));
@@ -379,8 +388,25 @@ app.MapGet("/api/settings", (Store store) => Results.Json(new
     }),
 })).RequireAuthorization();
 
-app.MapGet("/api/health", (Store store) => Results.Json(new { ok = true, snapshots = store.SnapshotCount }))
-    .RequireAuthorization();
+app.MapGet("/api/health", (Store store, SitePublisher publisher) =>
+{
+    var (pushed, failed, lastError, lastSnapshot, lastRollup) = publisher.Status;
+    return Results.Json(new
+    {
+        ok = true,
+        snapshots = store.SnapshotCount,
+        // The website push (phase 3): whether it is on, and what it has and has not managed.
+        // The error text never carries the URL's credentials or the key.
+        site_push = new
+        {
+            enabled = publisher.IsEnabled,
+            pushed, failed,
+            last_error = lastError,
+            last_snapshot = lastSnapshot == DateTimeOffset.MinValue ? (DateTimeOffset?)null : lastSnapshot,
+            last_rollup = lastRollup == DateTimeOffset.MinValue ? (DateTimeOffset?)null : lastRollup,
+        },
+    });
+}).RequireAuthorization();
 
 // ------------------------------------------------------------------ dashboard
 // The home screen behind the login. The page is a shell: every panel is filled by the JSON

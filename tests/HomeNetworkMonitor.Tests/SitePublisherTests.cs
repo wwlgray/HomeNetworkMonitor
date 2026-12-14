@@ -1,0 +1,573 @@
+using System.Net;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
+using HomeNetworkMonitor.Core;
+using HomeNetworkMonitor.Database;
+using HomeNetworkMonitor.Ingest;
+using HomeNetworkMonitor.Service;
+
+namespace HomeNetworkMonitor.Tests;
+
+/// <summary>
+/// The website publisher: what it sends, what it must never send, and what happens when the site
+/// is down, the URL is wrong, or the site asks for history. Against a real in-memory Store with
+/// the demo fixtures, and a fake HTTP handler standing in for the site - no network anywhere.
+/// </summary>
+public class SitePublisherTests : IDisposable
+{
+    private readonly Store _store = Store.InMemory();
+    private readonly FakeSite _site = new();
+    private readonly DeviceInventory _inventory;
+    private readonly LiveState _live = new();
+    private readonly GeoIp _geo;
+    private readonly TrafficAggregator _traffic;
+    private readonly EventStore _events;
+    private readonly DemoData _demo;
+    private readonly FakeRouterPoller _poller;
+
+    public SitePublisherTests()
+    {
+        _inventory = new DeviceInventory(_store);
+        _geo = new GeoIp(Path.Combine(Path.GetTempPath(), $"hnm-geo-{Guid.NewGuid():N}"));
+        _traffic = new TrafficAggregator(_store, _geo);
+        _events = new EventStore(_store);
+        _demo = new DemoData(_store, _traffic, _live, _inventory, _events);
+        _poller = new FakeRouterPoller(_store, _inventory);
+        _poller.UseFake(_demo.Poll);
+    }
+
+    public void Dispose()
+    {
+        _poller.Dispose();
+        _demo.Dispose();
+        _geo.Dispose();
+        _store.Dispose();
+    }
+
+    /// <summary>A publisher with its own fake site. The poller is frozen after its first poll so
+    /// the router state the payload is built from never moves under the test.</summary>
+    private SitePublisher Publisher() =>
+        new(_store, new IngestHost(_store, _geo, _live), _inventory, _poller, new HttpClient(_site));
+
+    private void Seed()
+    {
+        // Freeze before the seed so the poller's fold cannot race the seed's own ApplyClients.
+        _poller.FreezeAfterFirstPoll();
+        _demo.Seed();
+        _poller.WaitForFirstPoll();
+        _seeded = true;
+    }
+
+    private bool _seeded;
+
+    /// <summary>A publisher wired to the fixture. When the fixture has been seeded, the publisher
+    /// is told: the demo's events are a backlog, and the first tick should push them without
+    /// waiting out the batch interval against a clock the publisher cannot see.</summary>
+    private SitePublisher SeededPublisher()
+    {
+        var publisher = Publisher();
+        if (_seeded) publisher.NoteEventsSeededForTest();
+        return publisher;
+    }
+
+    /// <summary>A store with no traffic history and an events table holding exactly the rows a
+    /// test wants. The demo seed is the wrong shape for these tests: 30 days of traffic at
+    /// minute resolution cannot be reasoned about, and its 42 events at random times cannot.</summary>
+    private static Store FreshStore() => Store.InMemory();
+
+    private static SyslogEntry Entry(string kind = "fw", DateTimeOffset? when = null, string? dst = null,
+        string? action = null, string? conn = null, string? direction = null, string? proto = null,
+        int? spt = null, int? dpt = null, string? message = null, int? severity = null) =>
+        new()
+        {
+            Kind = kind, ReceivedAt = when ?? DateTimeOffset.UtcNow, Severity = severity,
+            Action = action, Direction = direction, Conn = conn, Src = "192.168.50.10", Dst = dst,
+            Proto = proto, Spt = spt, Dpt = dpt, Message = message,
+        };
+
+    // ---------------------------------------------------------------- URL normalisation
+
+    [Theory]
+    [InlineData("https://kuntrykreations.com", "https://kuntrykreations.com/api/network/push")]
+    [InlineData("https://kuntrykreations.com/", "https://kuntrykreations.com/api/network/push")]
+    [InlineData("https://kuntrykreations.com/api/network/push", "https://kuntrykreations.com/api/network/push")]
+    [InlineData("HTTPS://KuntryKreations.com", "https://kuntrykreations.com/api/network/push")]
+    [InlineData("https://kuntrykreations.com:8443", "https://kuntrykreations.com:8443/api/network/push")]
+    public void A_site_url_normalises_to_the_push_endpoint(string url, string expected)
+    {
+        Assert.True(SitePublisher.TrySiteUrl(url, out var endpoint));
+        Assert.Equal(expected, endpoint);
+    }
+
+    [Theory]
+    [InlineData("http://kuntrykreations.com")]   // not https: the signature proves who sent it, not that nobody read it
+    [InlineData("kuntrykreations.com")]          // not absolute
+    [InlineData("https://user:pass@kuntrykreations.com")] // credentials in a URL are a mistake
+    [InlineData("ftp://kuntrykreations.com")]
+    public void A_url_that_is_not_https_is_refused(string url)
+    {
+        Assert.False(SitePublisher.TrySiteUrl(url, out _));
+    }
+
+    // ---------------------------------------------------------------- rollup windows
+
+    [Fact]
+    public void Rollup_windows_land_on_five_minute_boundaries_and_cover_the_range()
+    {
+        var from = DateTimeOffset.FromUnixTimeSeconds(0).AddSeconds(60);  // 00:01
+        var to = DateTimeOffset.FromUnixTimeSeconds(0).AddSeconds(660);   // 00:11
+        var windows = SitePublisher.RollupWindowsFor(from, to);
+
+        // 00:00-00:05, 00:05-00:10, 00:10-00:11: aligned to the boundary, clamped to the range.
+        Assert.Equal(3, windows.Count);
+        Assert.Equal(0, windows[0].Start.ToUnixTimeSeconds());
+        Assert.Equal(300, windows[0].End.ToUnixTimeSeconds());
+        Assert.Equal(300, windows[1].Start.ToUnixTimeSeconds());
+        Assert.Equal(600, windows[1].End.ToUnixTimeSeconds());
+        Assert.Equal(600, windows[2].Start.ToUnixTimeSeconds());
+        Assert.Equal(660, windows[2].End.ToUnixTimeSeconds());
+    }
+
+    [Fact]
+    public void Rollup_windows_cover_nothing_when_the_range_is_empty_or_inverted()
+    {
+        var t = DateTimeOffset.FromUnixTimeSeconds(300);
+        Assert.Empty(SitePublisher.RollupWindowsFor(t, t));
+        Assert.Empty(SitePublisher.RollupWindowsFor(t, t.AddSeconds(-60)));
+    }
+
+    // ---------------------------------------------------------------- settings on and off
+
+    [Fact]
+    public void Pushing_stays_off_until_a_site_url_is_configured()
+    {
+        using var publisher = Publisher();
+        Assert.False(publisher.IsEnabled);
+        // Off means no key is generated either: nothing is created until there is somewhere to push.
+        Assert.Null(_store.GetSetting(SettingsStore.SitePushKey));
+    }
+
+    [Fact]
+    public void An_invalid_url_leaves_pushing_off()
+    {
+        _store.SetSetting(SettingsStore.SiteUrlKey, "http://kuntrykreations.com");
+        using var publisher = Publisher();
+        publisher.ApplySettings();
+        Assert.False(publisher.IsEnabled);
+        Assert.Null(_store.GetSetting(SettingsStore.SitePushKey));
+    }
+
+    [Fact]
+    public void A_valid_url_turns_pushing_on_and_generates_the_key_once()
+    {
+        _store.SetSetting(SettingsStore.SiteUrlKey, "https://kuntrykreations.com");
+        using var publisher = Publisher();
+        publisher.ApplySettings();
+        Assert.True(publisher.IsEnabled);
+
+        var first = _store.GetSetting(SettingsStore.SitePushKey);
+        Assert.NotNull(first);
+        Assert.StartsWith("-----BEGIN", first);
+
+        // Re-applying the same URL changes nothing: no second key, still on.
+        publisher.ApplySettings();
+        Assert.Equal(first, _store.GetSetting(SettingsStore.SitePushKey));
+        Assert.True(publisher.IsEnabled);
+
+        // Clearing the URL turns pushing off again.
+        _store.SetSetting(SettingsStore.SiteUrlKey, "");
+        publisher.ApplySettings();
+        Assert.False(publisher.IsEnabled);
+    }
+
+    // ---------------------------------------------------------------- the snapshot payload
+
+    [Fact]
+    public void A_snapshot_carries_the_picture_and_never_a_LAN_address()
+    {
+        Seed();
+        using var publisher = Publisher();
+
+        var snapshot = publisher.BuildSnapshot(DateTimeOffset.UtcNow);
+        var json = PushPayloadJson.Write(snapshot);
+
+        // The picture: totals, named devices, orgs, points, timeline, the WAN's public address.
+        // The window is the last 30 seconds, and the demo's minute rows are bucketed at minute
+        // boundaries - a row can land just outside. Widen the window to cover the whole minute so
+        // the payload is not empty by luck of the clock.
+        var wide = publisher.BuildSnapshot(DateTimeOffset.UtcNow, windowSeconds: 120);
+        Assert.True(wide.Totals.UpBytes > 0);
+        Assert.True(wide.Totals.DownBytes > 0);
+        Assert.NotEmpty(wide.Devices);
+        Assert.NotEmpty(wide.Orgs);
+        Assert.NotEmpty(wide.Points);
+        Assert.NotEmpty(wide.Timeline);
+        Assert.Equal(DemoData.WanIp, wide.Router_.Wan[0].Ip);
+        Assert.Contains(wide.Devices, d => d.Name == "Desk-Top"); // a named device crossed
+        Assert.True(wide.Devices.All(d => d.Online is true));
+        Assert.Equal(120, wide.WindowSeconds);
+        Assert.Equal(PushKinds.SnapshotWindowSeconds, snapshot.WindowSeconds);
+
+        // The hard rule: no LAN IP, no MAC, anywhere in the bytes. The WAN's own public address
+        // is the only address allowed to cross, and it is already on the page.
+        Assert.DoesNotContain("192.168.50.", json);
+        Assert.DoesNotMatch(new Regex(@"[0-9A-F]{12}", RegexOptions.IgnoreCase), json);
+        Assert.DoesNotMatch(new Regex(@"[0-9A-F]{2}:[0-9A-F]{2}:[0-9A-F]{2}:[0-9A-F]{2}:[0-9A-F]{2}:[0-9A-F]{2}",
+            RegexOptions.IgnoreCase), json);
+    }
+
+    [Fact]
+    public void An_unnamed_device_is_not_sent_at_all()
+    {
+        Seed();
+        // The owner never named this device, and the router's name for it is shared with another
+        // client, so the guard drops it: the row has no name and must not cross as an address by
+        // omission.
+        _inventory.ApplyClients(
+        [
+            new ClientInfo { Ip = "192.168.50.60", Mac = "AABBCC0000F0", Name = "Shared" },
+            new ClientInfo { Ip = "192.168.50.61", Mac = "AABBCC0000F1", Name = "Shared" },
+        ], DateTimeOffset.UtcNow);
+        _store.Execute("INSERT INTO traffic (t, lan, remote, proto, rport, up, down, pkts, flows) " +
+            "VALUES (@t, @lan, @remote, 6, 443, 1000, 2000, 3, 1)",
+            ("@t", DateTimeOffset.UtcNow.ToUnixTimeSeconds()), ("@lan", "192.168.50.60"), ("@remote", "45.57.40.1"));
+
+        using var publisher = Publisher();
+        var snapshot = publisher.BuildSnapshot(DateTimeOffset.UtcNow);
+        Assert.DoesNotContain(snapshot.Devices, d => d.Name is null);
+        Assert.DoesNotContain("192.168.50.60", PushPayloadJson.Write(snapshot));
+    }
+
+    // ---------------------------------------------------------------- the rollup payload
+
+    [Fact]
+    public void A_rollup_covers_its_window_and_names_its_devices()
+    {
+        Seed();
+        var now = DateTimeOffset.UtcNow;
+        using var publisher = Publisher();
+
+        var rollup = publisher.BuildRollup(now);
+        var json = PushPayloadJson.Write(rollup);
+
+        Assert.Equal(PushKinds.RollupWindowSeconds, rollup.WindowSeconds);
+        Assert.Equal(now.AddSeconds(-PushKinds.RollupWindowSeconds).ToUnixTimeSeconds(),
+            rollup.WindowStart.ToUnixTimeSeconds());
+        Assert.Equal(PushKinds.Rollup, rollup.Source);
+        // A window has no moment to be online at: rollup devices carry no online flag.
+        Assert.All(rollup.Devices, d => Assert.Null(d.Online));
+        Assert.NotEmpty(rollup.Devices);
+        Assert.DoesNotContain("192.168.50.", json);
+        Assert.DoesNotMatch(new Regex(@"[0-9A-F]{12}", RegexOptions.IgnoreCase), json);
+    }
+
+    [Fact]
+    public void A_rollup_only_counts_what_happened_inside_its_window()
+    {
+        var store = FreshStore();
+        using (store)
+        {
+            var inventory = new DeviceInventory(store);
+            var geo = new GeoIp(Path.Combine(Path.GetTempPath(), $"hnm-geo-{Guid.NewGuid():N}"));
+            using (geo)
+            {
+                var traffic = new TrafficAggregator(store, geo);
+                var live = new LiveState();
+                var poller = new FakeRouterPoller(store, inventory);
+                using (poller)
+                {
+                    var now = DateTimeOffset.UtcNow;
+                    var inside = now.ToUnixTimeSeconds() - 60;
+                    var outside = inside - 3600; // an hour ago: outside the five-minute window
+                    store.Execute("INSERT INTO traffic (t, lan, remote, proto, rport, up, down, pkts, flows) " +
+                        "VALUES (@t, '192.168.50.10', '45.57.40.1', 6, 443, 500, 1000, 2, 1)", ("@t", inside));
+                    store.Execute("INSERT INTO traffic (t, lan, remote, proto, rport, up, down, pkts, flows) " +
+                        "VALUES (@t, '192.168.50.10', '45.57.40.1', 6, 443, 700, 900, 2, 1)", ("@t", outside));
+                    store.Execute("INSERT INTO devices (mac, name, vendor, first_seen, last_seen, online) " +
+                        "VALUES ('AABBCC00000A', 'Desk-Top', 'Demo Devices Inc.', @f, @f, 1)",
+                        ("@f", now.ToString("O")));
+                    store.Execute("INSERT INTO device_ips (mac, ip, first_seen, last_seen) " +
+                        "VALUES ('AABBCC00000A', '192.168.50.10', @f, @f)", ("@f", now.ToString("O")));
+
+                    using var publisher = new SitePublisher(store, new IngestHost(store, geo, live),
+                        inventory, poller, new HttpClient(new FakeSite()));
+                    var rollup = publisher.BuildRollup(now);
+
+                    // Only the inside row counts: 500 up, 1000 down, one flow.
+                    Assert.Equal(500, rollup.Totals.UpBytes);
+                    Assert.Equal(1000, rollup.Totals.DownBytes);
+                    Assert.Equal(1, rollup.Totals.Flows);
+                    var device = Assert.Single(rollup.Devices);
+                    Assert.Equal("Desk-Top", device.Name);
+                    Assert.Equal(500, device.UpBytes);
+                }
+            }
+        }
+    }
+
+    // ---------------------------------------------------------------- events
+
+    [Fact]
+    public void Take_events_drains_the_table_and_maps_without_addresses()
+    {
+        var store = FreshStore();
+        using (store)
+        {
+            var now = DateTimeOffset.UtcNow;
+            store.Execute("INSERT INTO events (t, kind, severity, action, direction, conn, src, dst, proto, spt, dpt, message) " +
+                "VALUES (@t, 'fw', NULL, 'Denied', 'in', 'wan', '203.0.113.10', '8.8.8.8', 'TCP', 5555, 53, NULL)",
+                ("@t", now.ToUnixTimeSeconds()));
+            store.Execute("INSERT INTO events (t, kind, severity, message) VALUES (@t, 'event', 5, 'WAN 1 connected')",
+                ("@t", now.ToUnixTimeSeconds()));
+
+            var inventory = new DeviceInventory(store);
+            var geo = new GeoIp(Path.Combine(Path.GetTempPath(), $"hnm-geo-{Guid.NewGuid():N}"));
+            using (geo)
+            {
+                var poller = new FakeRouterPoller(store, inventory);
+                using (poller)
+                {
+                    using var publisher = new SitePublisher(store, new IngestHost(store, geo, new LiveState()),
+                        inventory, poller, new HttpClient(new FakeSite()));
+                    var events = publisher.TakeEvents(out var dropped);
+
+                    Assert.Equal(2, events.Count);
+                    Assert.Equal(0, dropped);
+                    var fw = events[0];
+                    Assert.Equal("fw", fw.Kind);
+                    Assert.Equal("Denied", fw.Action);
+                    Assert.Equal(6, fw.Proto);   // TCP
+                    Assert.Equal(5555, fw.Spt);
+                    Assert.Equal(53, fw.Dpt);
+                    // The message is rebuilt from the safe fields: what was denied and where, not who.
+                    Assert.Equal("Denied CONN=wan DIR=in PROTO=TCP DPT=53 SPT=5555", fw.Message);
+                    // The destination is public but unknown to the remotes cache: no country, no org,
+                    // and the address itself is nowhere.
+                    Assert.Null(fw.Country);
+                    Assert.Null(fw.Org);
+                    var json = PushPayloadJson.Write(new EventsPush { Events = events });
+                    Assert.DoesNotContain("203.0.113.10", json);
+                    Assert.DoesNotContain("8.8.8.8", json);
+                    // Drained: the table is empty.
+                    var remaining = store.Query("SELECT COUNT(*) FROM events;", r => { r.Read(); return r.GetInt64(0); });
+                    Assert.Equal(0, remaining);
+                }
+            }
+        }
+    }
+
+    [Fact]
+    public void A_burst_over_the_cap_is_truncated_and_the_rest_stays_for_the_next_batch()
+    {
+        var store = FreshStore();
+        using (store)
+        {
+            var now = DateTimeOffset.UtcNow;
+            for (var i = 0; i < 250; i++)
+                store.Execute("INSERT INTO events (t, kind, message) VALUES (@t, 'event', @m)",
+                    ("@t", now.ToUnixTimeSeconds()), ("@m", $"line {i}"));
+
+            var inventory = new DeviceInventory(store);
+            var geo = new GeoIp(Path.Combine(Path.GetTempPath(), $"hnm-geo-{Guid.NewGuid():N}"));
+            using (geo)
+            {
+                var poller = new FakeRouterPoller(store, inventory);
+                using (poller)
+                {
+                    using var publisher = new SitePublisher(store, new IngestHost(store, geo, new LiveState()),
+                        inventory, poller, new HttpClient(new FakeSite()));
+                    var events = publisher.TakeEvents(out var dropped);
+
+                    Assert.Equal(SitePublisher.MaxEventsPerPush, events.Count);
+                    Assert.Equal(50, dropped); // 250 seeded, 200 sent: the rest stay
+                    var remaining = store.Query("SELECT COUNT(*) FROM events;", r => { r.Read(); return r.GetInt64(0); });
+                    Assert.Equal(50, remaining);
+
+                    // The next batch picks up where the last one stopped.
+                    var second = publisher.TakeEvents(out dropped);
+                    Assert.Equal(50, second.Count);
+                    Assert.Equal(0, dropped);
+                    Assert.Equal(0, store.Query("SELECT COUNT(*) FROM events;", r => { r.Read(); return r.GetInt64(0); }));
+                }
+            }
+        }
+    }
+
+    [Fact]
+    public void An_event_to_a_public_host_carries_the_country_and_company_and_never_the_address()
+    {
+        var store = FreshStore();
+        using (store)
+        {
+            store.Execute("INSERT OR REPLACE INTO remotes (ip, cc, country, city, lat, lon, asn, org) " +
+                "VALUES ('45.57.40.1', 'US', 'United States', 'Ashburn', 39.0, -77.5, 1234, 'Demo Cloud')");
+
+            var inventory = new DeviceInventory(store);
+            var geo = new GeoIp(Path.Combine(Path.GetTempPath(), $"hnm-geo-{Guid.NewGuid():N}"));
+            using (geo)
+            {
+                var poller = new FakeRouterPoller(store, inventory);
+                using (poller)
+                {
+                    using var publisher = new SitePublisher(store, new IngestHost(store, geo, new LiveState()),
+                        inventory, poller, new HttpClient(new FakeSite()));
+                    var mapped = publisher.ToSnapshotEvent(Entry(dst: "45.57.40.1"));
+                    Assert.Equal("US", mapped.Country);
+                    Assert.Equal("Demo Cloud", mapped.Org);
+                    // The address was used to look this up and then dropped.
+                    var json = PushPayloadJson.Write(mapped);
+                    Assert.DoesNotContain("45.57.40.1", json);
+                }
+            }
+        }
+    }
+
+    [Fact]
+    public void An_event_to_a_private_host_has_no_country_and_no_company()
+    {
+        var store = FreshStore();
+        using (store)
+        {
+            var inventory = new DeviceInventory(store);
+            var geo = new GeoIp(Path.Combine(Path.GetTempPath(), $"hnm-geo-{Guid.NewGuid():N}"));
+            using (geo)
+            {
+                var poller = new FakeRouterPoller(store, inventory);
+                using (poller)
+                {
+                    using var publisher = new SitePublisher(store, new IngestHost(store, geo, new LiveState()),
+                        inventory, poller, new HttpClient(new FakeSite()));
+                    var mapped = publisher.ToSnapshotEvent(Entry(dst: "192.168.50.99"));
+                    Assert.Null(mapped.Country);
+                    Assert.Null(mapped.Org);
+                }
+            }
+        }
+    }
+
+    // ---------------------------------------------------------------- the site's answers
+
+    [Fact]
+    public async Task A_history_request_is_answered_once_and_marked_in_the_store()
+    {
+        Seed();
+        var from = DateTimeOffset.UtcNow.AddMinutes(-10);
+        var to = DateTimeOffset.UtcNow.AddMinutes(-5);
+        // The fake site answers every push with the same history request, so the first answer
+        // uploads the range and the second tick's answer is a no-op: the store already says so.
+        var request = new HistoryRequest { Id = "req-1", From = from, To = to };
+        _site.Answer = _ => new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent(JsonSerializer.Serialize(new PushResponse { HistoryRequests = [request] }),
+                Encoding.UTF8, "application/json"),
+        };
+        _store.SetSetting(SettingsStore.SiteUrlKey, "https://kuntrykreations.com");
+
+        using var publisher = SeededPublisher();
+        publisher.ApplySettings();
+        await publisher.TickForTestAsync(CancellationToken.None);
+        await publisher.TickForTestAsync(CancellationToken.None);
+
+        // The rollup and the snapshot went out, then the history answer: one window per five
+        // minutes in the requested range, tagged as history.
+        Assert.Contains(_site.Received, r => r.Kind == PushKinds.Rollup);
+        Assert.Contains(_site.Received, r => r.Kind == PushKinds.Snapshot);
+        var history = _site.Received.Where(r => r.Kind == PushKinds.History).ToList();
+        Assert.NotEmpty(history);
+        Assert.All(history, r =>
+        {
+            var payload = JsonNode.Parse(r.Body)!["payload"]!.GetValue<string>();
+            Assert.Equal(PushKinds.History, JsonNode.Parse(payload)!["source"]!.GetValue<string>());
+        });
+        // Answered once, not twice: the second tick's answer was a no-op, so the upload happened
+        // exactly one window per five minutes in the range - not doubled.
+        var windows = SitePublisher.RollupWindowsFor(from, to);
+        Assert.Equal(windows.Count, history.Count);
+        Assert.True(_store.HistoryAnswered("req-1"));
+        Assert.False(_store.HistoryAnswered("req-2"));
+    }
+
+    [Fact]
+    public async Task A_push_that_fails_is_counted_and_the_last_error_shown()
+    {
+        _site.Answer = _ => new HttpResponseMessage(HttpStatusCode.InternalServerError)
+        {
+            Content = new StringContent("nope", Encoding.UTF8, "text/plain"),
+        };
+        _store.SetSetting(SettingsStore.SiteUrlKey, "https://kuntrykreations.com");
+        using var publisher = Publisher();
+        // ApplySettings turns pushing on; without it the tick has no URL and does nothing.
+        publisher.ApplySettings();
+        Assert.Equal((0L, 0L, null, DateTimeOffset.MinValue, DateTimeOffset.MinValue), publisher.Status);
+
+        // One tick against a site that answers 500: the rollup push fails first and the tick
+        // stops there, so the push is counted as failed and the health line says what happened.
+        // The rollup window stays where it was, so the next success fills the gap rather than
+        // skipping it.
+        await publisher.TickForTestAsync(CancellationToken.None);
+        var (pushed, failed, lastError, _, _) = publisher.Status;
+        Assert.Equal(0, pushed);
+        Assert.Equal(1, failed);
+        Assert.Contains("rollup", lastError);
+        Assert.Contains("500", lastError);
+    }
+
+    [Fact]
+    public async Task A_successful_tick_counts_the_push_and_records_the_cadence()
+    {
+        Seed();
+        _store.SetSetting(SettingsStore.SiteUrlKey, "https://kuntrykreations.com");
+        using var publisher = SeededPublisher();
+        publisher.ApplySettings();
+
+        await publisher.TickForTestAsync(CancellationToken.None);
+        var (pushed, failed, lastError, lastSnapshot, lastRollup) = publisher.Status;
+        // The rollup, the snapshot, and the demo's seeded events - the backlog rides the first
+        // tick instead of waiting out the batch interval.
+        Assert.Equal(3, pushed);
+        Assert.Equal(0, failed);
+        Assert.Null(lastError);
+        Assert.True(lastSnapshot > DateTimeOffset.MinValue);
+        Assert.True(lastRollup > DateTimeOffset.MinValue);
+        // The signature is over the exact bytes: every push the site received verifies.
+        var publicKey = PushKeys.PublicKeyPem(_store)!;
+        foreach (var (kind, body) in _site.Received)
+        {
+            var envelope = JsonNode.Parse(body)!;
+            Assert.True(PushVerifier.VerifySignature(publicKey, Encoding.UTF8.GetBytes(body),
+                envelope["signature"]!.GetValue<string>()), $"{kind} did not verify");
+        }
+    }
+
+    // ---------------------------------------------------------------- the fake site
+
+    /// <summary>A fake website: every push is accepted, recorded, and answered with whatever the
+    /// test set. Records the raw body so a test can verify the signature over the exact bytes.
+    /// The answer is built fresh per call: an HttpResponseMessage's content is a one-shot stream,
+    /// and a test that ticks twice must not hand the same stream to the second push.</summary>
+    private sealed class FakeSite : HttpMessageHandler
+    {
+        public List<(string Kind, string Body)> Received { get; } = [];
+        public Func<HttpRequestMessage, HttpResponseMessage>? Answer { get; set; }
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            var body = request.Content!.ReadAsStringAsync(cancellationToken).GetAwaiter().GetResult();
+            var kind = JsonNode.Parse(body)?["kind"]?.GetValue<string>() ?? "";
+            lock (Received) Received.Add((kind, body));
+
+            // A history push is answered plainly, whatever the test set: a real site does not file
+            // a new request inside the answer to its own answer, and answering one with another
+            // would send the publisher around a loop it cannot escape.
+            if (kind == PushKinds.History) return Task.FromResult(Accepted());
+            return Task.FromResult(Answer?.Invoke(request) ?? Accepted());
+        }
+
+        private static HttpResponseMessage Accepted() => new(HttpStatusCode.OK)
+        {
+            Content = new StringContent("""{"accepted":true}""", Encoding.UTF8, "application/json"),
+        };
+    }
+}
