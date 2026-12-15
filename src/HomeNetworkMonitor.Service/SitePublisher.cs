@@ -463,15 +463,25 @@ public sealed class SitePublisher : IDisposable
     private async Task<bool> SendAsync(string kind, string payloadJson, string url, string privateKeyPem,
         CancellationToken cancellation, bool answerRequests = true)
     {
+        if (PausedUntil(kind) is not null) return false; // refused lately: wait out the pause quietly
         var envelope = PushEnvelope.Create(kind, payloadJson, privateKeyPem);
         try
         {
             using var response = await _http.PostAsJsonAsync(url, envelope, PushEnvelope.Json, cancellation);
             if (!response.IsSuccessStatusCode)
             {
-                NoteFailure(kind, $"{kind}: the site answered {(int)response.StatusCode}.");
+                var code = (int)response.StatusCode;
+                if (code is >= 400 and < 500 && Pausable(kind))
+                {
+                    // The site refused this push: the same one tomorrow is refused the same way.
+                    // Stop sending this kind for a while, longer each time, instead of every tick.
+                    var pause = Pause(kind);
+                    NoteFailure(kind, $"{kind}: the site answered {code}; not sending {kind} again for {pause.TotalMinutes:0} min.");
+                }
+                else NoteFailure(kind, $"{kind}: the site answered {code}.");
                 return false;
             }
+            lock (_gate) _paused.Remove(kind);
 
             lock (_gate)
             {
@@ -574,20 +584,28 @@ public sealed class SitePublisher : IDisposable
             lock (_gate) batches = _siteAcceptsBackfill;
             if (batches)
             {
-                // Hourly windows, two days to a push: thirty days is fifteen pushes. The last
-                // chunk says so; the site fills the request only then.
+                // Hourly windows, up to two days to a push: thirty days is fifteen pushes or more.
+                // A busy network's two days can be larger than the site takes in one push, so a
+                // chunk is split in half until its envelope fits. The last push says so; the site
+                // fills the request only then.
                 var windows = RollupWindowsFor(request.From, request.To, PushKinds.BackfillWindowSeconds);
                 var chunks = windows.Chunk(PushKinds.BackfillWindowsPerPush).ToList();
                 for (var i = 0; i < chunks.Count; i++)
                 {
-                    var batch = new BackfillPush
+                    var rollups = chunks[i].Select(w => BuildRollup(w.End, w.Start, source: PushKinds.History)).ToList();
+                    var parts = FitBySize(rollups, part => EnvelopeBytes(PushPayloadJson.Write(
+                        new BackfillPush { RequestId = request.Id, Rollups = [.. part] })), PushKinds.BackfillTargetBytes);
+                    for (var j = 0; j < parts.Count; j++)
                     {
-                        RequestId = request.Id,
-                        Rollups = [.. chunks[i].Select(w => BuildRollup(w.End, w.Start, source: PushKinds.History))],
-                        Final = i == chunks.Count - 1,
-                    };
-                    if (!await SendAsync(PushKinds.Backfill, PushPayloadJson.Write(batch), url, privateKeyPem,
-                            cancellation, answerRequests: false)) return;
+                        var batch = new BackfillPush
+                        {
+                            RequestId = request.Id,
+                            Rollups = [.. parts[j]],
+                            Final = i == chunks.Count - 1 && j == parts.Count - 1,
+                        };
+                        if (!await SendAsync(PushKinds.Backfill, PushPayloadJson.Write(batch), url, privateKeyPem,
+                                cancellation, answerRequests: false)) return;
+                    }
                 }
             }
             else
@@ -604,6 +622,27 @@ public sealed class SitePublisher : IDisposable
         }
         finally { _answering.Release(); }
     }
+
+    /// <summary>Splits <paramref name="items"/> in halves until each part's size is at most
+    /// <paramref name="maxBytes"/>, keeping their order. A single item is a part whatever its size.</summary>
+    internal static List<IReadOnlyList<T>> FitBySize<T>(IReadOnlyList<T> items, Func<IReadOnlyList<T>, int> size, int maxBytes)
+    {
+        var parts = new List<IReadOnlyList<T>>();
+        void Fit(IReadOnlyList<T> part)
+        {
+            if (part.Count <= 1 || size(part) <= maxBytes) { if (part.Count > 0) parts.Add(part); return; }
+            var half = part.Count / 2;
+            Fit([.. part.Take(half)]);
+            Fit([.. part.Skip(half)]);
+        }
+        Fit(items);
+        return parts;
+    }
+
+    /// <summary>About how many bytes a payload is on the wire: the envelope carries it as an
+    /// escaped JSON string, plus the envelope's own fields and signature.</summary>
+    internal static int EnvelopeBytes(string payloadJson) =>
+        JsonSerializer.SerializeToUtf8Bytes(payloadJson, PushEnvelope.Json).Length + 1024;
 
     /// <summary>
     /// Splits a requested range into five-minute windows on the same boundaries the periodic
@@ -647,6 +686,36 @@ public sealed class SitePublisher : IDisposable
             if (say) _warned[kind] = (message, now);
         }
         if (say) OnWarning?.Invoke($"Website push failed: {message}");
+    }
+
+    /// <summary>The first pause after a site refuses a push kind with a 4xx; each refusal in a row
+    /// doubles it, up to <see cref="RefusedPauseCeiling"/>.</summary>
+    internal static readonly TimeSpan RefusedPauseFloor = TimeSpan.FromMinutes(5);
+    internal static readonly TimeSpan RefusedPauseCeiling = TimeSpan.FromHours(1);
+    private readonly Dictionary<string, (DateTimeOffset Until, TimeSpan Length)> _paused = [];
+
+    /// <summary>Snapshots and rollups are the heartbeat and the history: they keep the loop's own
+    /// backoff. Every other kind pauses on a 4xx.</summary>
+    private static bool Pausable(string kind) => kind is not (PushKinds.Snapshot or PushKinds.Rollup);
+
+    private TimeSpan Pause(string kind)
+    {
+        var now = DateTimeOffset.UtcNow;
+        lock (_gate)
+        {
+            var length = _paused.TryGetValue(kind, out var last)
+                ? TimeSpan.FromSeconds(Math.Min(RefusedPauseCeiling.TotalSeconds, last.Length.TotalSeconds * 2))
+                : RefusedPauseFloor;
+            _paused[kind] = (now + length, length);
+            return length;
+        }
+    }
+
+    /// <summary>When a refused kind may be sent again, or null when it is not paused.</summary>
+    internal DateTimeOffset? PausedUntil(string kind)
+    {
+        lock (_gate)
+            return _paused.TryGetValue(kind, out var p) && p.Until > DateTimeOffset.UtcNow ? p.Until : null;
     }
 
     private void NoteFailure(string message) => NoteFailure("tick", message);

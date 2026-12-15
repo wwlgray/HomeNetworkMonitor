@@ -121,6 +121,12 @@ public sealed class TailscaleReader : IDisposable
     private Func<string>? _fake;
     private TailscaleHealth? _last;
 
+    /// <summary>Told once when reading fails, and again only when the reason changes, so the
+    /// Application log says why the Health tab's Tailscale panel shows an error.</summary>
+    public Action<string>? OnWarning { get; set; }
+
+    private string? _warnedError;
+
     /// <summary>Demo mode: the generator writes the JSON `tailscale status --json` would.</summary>
     public void UseFake(Func<string> fakeJson) => _fake = fakeJson;
 
@@ -143,18 +149,32 @@ public sealed class TailscaleReader : IDisposable
     {
         var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
         TailscaleHealth result;
+        string? output = null;
         try
         {
-            var json = _fake is { } fake ? fake() : await RunAsync(cancellation);
-            result = Parse(json) with { Checked = now };
+            output = _fake is { } fake ? fake() : await RunAsync(cancellation);
+            result = Parse(output) with { Checked = now };
         }
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { return; }
+        catch (JsonException)
+        {
+            // The CLI answered, but not with JSON (an old version, a "logged out" notice).
+            var text = (output ?? "").Trim().ReplaceLineEndings(" ");
+            result = new TailscaleHealth
+            {
+                Ok = false, Checked = now,
+                Error = $"tailscale status did not answer with JSON: {(text.Length > 120 ? text[..120] + "…" : text.Length == 0 ? "no output" : text)}",
+            };
+        }
         catch (Exception ex)
         {
             var message = ex.Message.Length > 200 ? ex.Message[..200] : ex.Message;
             result = new TailscaleHealth { Ok = false, Error = message, Checked = now };
         }
         lock (_gate) _last = result;
+        if (!result.Ok && result.Error != _warnedError)
+            OnWarning?.Invoke($"Tailscale could not be read (the Health tab shows this): {result.Error} Command: \"{ExePath()}\" status --json");
+        _warnedError = result.Ok ? null : result.Error;
     }
 
     /// <summary>Where the CLI is: the default install folder, else whatever is on the PATH.</summary>

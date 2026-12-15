@@ -126,6 +126,28 @@ public class HealthTests : IDisposable
         Assert.NotNull(_tailscale.Last.Checked);
     }
 
+    [Fact]
+    public async Task A_cli_that_does_not_answer_json_says_what_it_said_and_is_warned_once_per_reason()
+    {
+        var warnings = new List<string>();
+        _tailscale.OnWarning = warnings.Add;
+        var answer = "Logged out.\nLog in at: https://login.tailscale.com/a/xyz";
+        _tailscale.UseFake(() => answer);
+        await _tailscale.ReadOnceAsync();
+        await _tailscale.ReadOnceAsync();
+        Assert.False(_tailscale.Last!.Ok);
+        Assert.StartsWith("tailscale status did not answer with JSON: Logged out.", _tailscale.Last.Error);
+        var warned = Assert.Single(warnings); // the same reason twice: once
+        Assert.Contains("status --json", warned);
+
+        answer = TailscaleJson;               // fixed: no warning, and the next failure is news again
+        await _tailscale.ReadOnceAsync();
+        Assert.True(_tailscale.Last!.Ok);
+        answer = "Logged out.";
+        await _tailscale.ReadOnceAsync();
+        Assert.Equal(2, warnings.Count);
+    }
+
     // ------------------------------------------------------------------ WAN use and timeline
 
     [Fact]

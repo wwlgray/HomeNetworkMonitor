@@ -968,6 +968,63 @@ public class SitePublisherTests : IDisposable
         // The history is real: the seeded thirty days carry traffic in the old windows too.
         Assert.True(windows.Where(w => w.WindowStart < to.AddDays(-14)).Sum(w => w.Totals.DownBytes) > 0);
         Assert.True(_store.HistoryAnswered("gap-1"));
+        Assert.All(_site.Received, r => Assert.True(Encoding.UTF8.GetByteCount(r.Body) <= PushKinds.MaxPushBytes));
+    }
+
+    [Fact]
+    public void A_chunk_too_big_for_one_push_is_split_in_halves_in_order()
+    {
+        var items = Enumerable.Range(0, 48).ToList();
+        var parts = SitePublisher.FitBySize(items, p => p.Count * 100, 1000); // 10 items fit
+        Assert.All(parts, p => Assert.True(p.Count * 100 <= 1000));
+        Assert.Equal(items, parts.SelectMany(p => p));
+        Assert.Equal(8, parts.Count); // 48 -> 24 -> 12 (1200, too big) -> eight parts of 6
+        // One item too big on its own still goes, alone: the site says no, and the pause takes over.
+        Assert.Single(SitePublisher.FitBySize([1], _ => 5000, 1000));
+        Assert.Empty(SitePublisher.FitBySize(Array.Empty<int>(), _ => 0, 1000));
+        // The wire size counts the escaping: a payload of quotes is about twice its length.
+        Assert.True(SitePublisher.EnvelopeBytes(new string('"', 10_000)) >= 20_000);
+    }
+
+    [Fact]
+    public async Task A_backfill_the_site_refuses_with_a_4xx_waits_instead_of_retrying_every_push()
+    {
+        // What the live site did: every backfill push answered 400 (it was over the size limit),
+        // and home tried again with every push answer - a warning every 20 seconds.
+        Seed();
+        var to = DateTimeOffset.FromUnixTimeSeconds(_demo.SeededAt.ToUnixTimeSeconds() / 3600 * 3600);
+        var request = new HistoryRequest { Id = "gap-9", From = to.AddDays(-3), To = to };
+        _site.Answer = r =>
+        {
+            var kind = JsonNode.Parse(r.Content!.ReadAsStringAsync().GetAwaiter().GetResult())?["kind"]?.GetValue<string>();
+            return kind == PushKinds.Backfill
+                ? new HttpResponseMessage(HttpStatusCode.BadRequest)
+                : new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent(JsonSerializer.Serialize(new PushResponse { HistoryRequests = [request], AcceptsBackfill = true }),
+                        Encoding.UTF8, "application/json"),
+                };
+        };
+        _store.SetSetting(SettingsStore.SiteUrlKey, "https://example.com");
+        using var publisher = SeededPublisher();
+        var warnings = new List<string>();
+        publisher.OnWarning = w => { lock (warnings) warnings.Add(w); };
+        publisher.ApplySettings();
+
+        await publisher.TickForTestAsync(CancellationToken.None);
+        var tried = _site.Received.Count(r => r.Kind == PushKinds.Backfill);
+        Assert.Equal(1, tried); // the first refusal stops the answer
+        Assert.NotNull(publisher.PausedUntil(PushKinds.Backfill));
+        Assert.True(publisher.PausedUntil(PushKinds.Backfill) >= DateTimeOffset.UtcNow.Add(SitePublisher.RefusedPauseFloor).AddSeconds(-5));
+
+        await publisher.TickForTestAsync(CancellationToken.None);
+        await publisher.TickForTestAsync(CancellationToken.None);
+        Assert.Equal(tried, _site.Received.Count(r => r.Kind == PushKinds.Backfill)); // paused: not sent again
+        Assert.Single(warnings, w => w.Contains("backfill"));
+        Assert.Contains("not sending backfill again for 5 min", warnings.Single(w => w.Contains("backfill")));
+        Assert.False(_store.HistoryAnswered("gap-9"));
+        // The snapshot is the heartbeat: never paused by a refused backfill.
+        Assert.Null(publisher.PausedUntil(PushKinds.Snapshot));
     }
 
     [Theory]

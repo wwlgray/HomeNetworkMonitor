@@ -29,9 +29,14 @@
     } catch { /* next tick */ }
   }
 
+  // Where the Health settings are: a link at home (the service's settings page), words on the
+  // website (home's settings are edited at home).
+  const SETTINGS = HNM.edit ? `<a href="/settings#group-health">Settings → Health → Key machines</a>` : "home's Settings → Health → Key machines";
+
   function machines(d) {
     if (!d.machines.length)
-      return `<div class="empty">No key machines yet. List them on the settings page (Health): one per line, Name = host.</div>`;
+      return `<div class="empty hl-hint">No key machines yet — add them in ${SETTINGS} (Name = host or host:port).
+        Watched Tailscale devices (Settings → Alerts) are for alerts only; they do not add machines here.</div>`;
     return `<div class="hl-grid">${d.machines.map(m => {
       const cls = m.up == null ? "" : m.up ? "ok" : "bad";
       const state = m.up == null ? "Not checked yet" : `${m.up ? "Up" : "Down"}${m.since ? ` for ${span(d.t - m.since)}` : ""}`;
@@ -94,7 +99,7 @@
     if (data.missing || !data.t) { box.innerHTML = `<section class="panel"><div class="empty">No health report from home yet.</div></section>`; return; }
     const section = (title, sub, body) => `<section class="panel"><div class="panel-head"><h2>${title}</h2><span class="panel-sub">${sub}</span></div>${body}</section>`;
     box.innerHTML =
-      section("Key machines", "checked every 30 s", machines(data)) +
+      section("Key machines", HNM.edit ? `checked every 30 s · <a href="/settings#group-health">Edit in Settings</a>` : "checked every 30 s", machines(data)) +
       section("Internet", [data.usage_source === "rates" ? "data use from rates (demo)" : "",
         data.wans.length && data.wans.every(w => w.latency_ms == null) ? "latency and loss not read from the router yet" : ""].filter(Boolean).join(" · "), wans(data)) +
       section("Failover timeline", "last 7 days", timeline(data)) +

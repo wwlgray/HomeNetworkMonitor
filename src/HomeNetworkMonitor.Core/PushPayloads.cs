@@ -67,6 +67,15 @@ public static class PushKinds
     /// pushes, well inside the site's push rate limit.</summary>
     public const int BackfillWindowsPerPush = 48;
 
+    /// <summary>The most bytes one push may be: the site's request size limit on its push endpoint.
+    /// The envelope carries the payload as an escaped JSON string, which is larger than the payload
+    /// itself (a 1.4 MB backfill payload was 2.5 MB on the wire).</summary>
+    public const int MaxPushBytes = 2_000_000;
+
+    /// <summary>What home aims a backfill push at, well inside <see cref="MaxPushBytes"/>: a chunk
+    /// over it is split in half until it fits.</summary>
+    public const int BackfillTargetBytes = 1_500_000;
+
     /// <summary>The snapshot window the publisher reports: the numbers cover the last 30 seconds.</summary>
     public const int SnapshotWindowSeconds = 30;
 

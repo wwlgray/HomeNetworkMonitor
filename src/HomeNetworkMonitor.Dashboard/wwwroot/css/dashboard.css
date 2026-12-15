@@ -353,3 +353,5 @@ main{max-width:1240px;margin:0 auto;padding:18px 22px 60px;display:flex;flex-dir
   .al-rules{grid-template-columns:1fr}
   .al-acts .ghost{min-height:40px}
 }
+.hl-hint a,.panel-sub a{color:var(--accent)}
+.hl-hint{line-height:1.6}

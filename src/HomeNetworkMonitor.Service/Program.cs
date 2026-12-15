@@ -313,6 +313,7 @@ if (builder.Environment.IsDevelopment())
 var app = builder.Build();
 // A failed or refused website push reaches the event log, not just the health page.
 publisher.OnWarning = message => app.Logger.LogWarning("{Message}", message);
+tailscale.OnWarning = message => app.Logger.LogWarning("{Message}", message);
 
 app.Use(async (context, next) =>
 {
@@ -348,6 +349,10 @@ app.MapGet("/health", (Store store) => Results.Json(new
     schema = Store.SchemaVersion,
     admin_set = store.AdminIsSet,
     snapshots = store.SnapshotCount,
+    // Whether the Health tab can read Tailscale under the service's account. No device names.
+    tailscale = tailscale.Last is { } ts
+        ? new { ok = ts.Ok, error = ts.Error, read = ts.Checked is { } c ? DateTimeOffset.FromUnixTimeSeconds(c) : (DateTimeOffset?)null, ts.Online, ts.Total }
+        : null,
     utc = DateTimeOffset.UtcNow,
 })).AllowAnonymous();
 
@@ -723,7 +728,11 @@ static IResult LoginPage(HttpContext context, IAntiforgery antiforgery, Store st
 static string SettingsPage(Store store, string title, string fieldName, string requestToken)
 {
     var safeTitle = WebUtility.HtmlEncode(title);
-    var rows = string.Concat(SettingsStore.View(store).Select(Row));
+    // Grouped, in the order the groups first appear, each with an anchor the dashboard links to
+    // (/settings#group-health from the Health tab).
+    var rows = string.Concat(SettingsStore.View(store).GroupBy(s => s.Group).Select(g =>
+        $"<h2 class=\"group\" id=\"group-{WebUtility.HtmlEncode(g.Key.ToLowerInvariant().Replace(' ', '-'))}\">{WebUtility.HtmlEncode(g.Key)}</h2>" +
+        string.Concat(g.Select(Row))));
 
     static string Row(SettingView s)
     {
@@ -766,6 +775,10 @@ static string SettingsPage(Store store, string title, string fieldName, string r
           .sub{color:#8ea0cc;font-size:13px;margin-bottom:24px}
           form{border:1px solid #1d2a55;border-radius:14px;background:#0b1230;padding:20px}
           .row{margin:0 0 18px}
+          h2.group{font-size:12px;letter-spacing:.14em;text-transform:uppercase;color:#22e3ff;margin:26px 0 12px;
+            padding-top:14px;border-top:1px solid #1d2a55;scroll-margin-top:60px}
+          h2.group:first-of-type{margin-top:0;padding-top:0;border-top:0}
+          textarea{min-height:110px;font-family:ui-monospace,Consolas,monospace;resize:vertical}
           label{display:block;color:#8ea0cc;font-size:13px;margin-bottom:4px}
           input[type=text],input[type=password],select,textarea{box-sizing:border-box;width:100%;padding:9px 11px;border-radius:8px;
             border:1px solid #24336a;background:#060a1a;color:#dfe8ff;font:inherit}
