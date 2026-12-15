@@ -212,6 +212,9 @@ var publisher = new SitePublisher(store, ingest, inventory, routerPoller);
 publisher.ApplySettings(); // reads the stored site URL, if any
 publisher.UseRadios(radioPoller);
 builder.Services.AddSingleton(publisher);
+// What is wrong right now: the status line reads it, and the alert rules raise it.
+var homeIssues = new HomeIssues(store, routerPoller, radioPoller, publisher);
+builder.Services.AddSingleton(homeIssues);
 
 if (demoMode)
 {
@@ -525,6 +528,25 @@ app.MapGet("/api/link", (Store store, RadioPoller radios, string? window, string
 app.MapGet("/api/devices/ips", (Store store, HttpContext context) =>
     DashboardApi.MapIpEndpoint(store, context)).RequireAuthorization();
 
+// The status line at the top of every page: the open issues, the worst first, and when the
+// router last answered. Names only.
+app.MapGet("/api/status", (HttpContext context, HomeIssues issues, FakeRouterPoller poller) =>
+{
+    context.Response.Headers.CacheControl = "no-store";
+    var now = DateTimeOffset.UtcNow;
+    return Results.Json(new HomeNetworkMonitor.Core.StatusLine
+    {
+        Issues = [.. issues.Current(now).Select(i => new HomeNetworkMonitor.Core.StatusIssue
+        {
+            Key = i.Key, Rule = i.Rule, Severity = i.Severity, Title = i.Title, Detail = i.Detail,
+            Since = i.Since.ToUnixTimeSeconds(),
+        })],
+        LastReport = poller.Health.LastOkAt?.ToUnixTimeSeconds(),
+        LastReportLabel = "router poll",
+        Now = now.ToUnixTimeSeconds(),
+    }, HomeNetworkMonitor.Core.PushPayloadJson.Options);
+}).RequireAuthorization();
+
 // The device panel: one device by its opaque key - its speed now and its charts (the router's
 // per-client speeds) and its current connections (NetFlow). No IP and no MAC in the answer; the
 // remote hosts go by their opaque keys.
@@ -671,6 +693,8 @@ static string SettingsPage(Store store, string title, string fieldName, string r
         <!DOCTYPE html>
         <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
         <title>Settings · {{safeTitle}}</title>
+        <link rel="stylesheet" href="{{DashboardConfig.StaticPrefix}}/css/status.css">
+        <script src="{{DashboardConfig.StaticPrefix}}/js/status.js" defer></script>
         <style>
           body{margin:0;background:#060a1a;color:#dfe8ff;font:15px/1.5 system-ui,Segoe UI,Roboto,sans-serif}
           main{max-width:760px;margin:0 auto;padding:28px 20px 60px}

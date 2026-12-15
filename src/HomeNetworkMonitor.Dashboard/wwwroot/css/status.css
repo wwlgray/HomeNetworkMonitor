@@ -1,0 +1,28 @@
+/* The status line (js/status.js). Theme colours, with fallbacks so a page without the
+   dashboard's themes (home's settings page) still draws it. */
+.status-line{position:relative;display:flex;align-items:center;gap:10px;flex-wrap:wrap;
+  padding:7px 22px;font:13px/1.35 var(--sans,system-ui,"Segoe UI",Roboto,sans-serif);
+  color:var(--txt,#dfe8ff);background:var(--panel,#0b1230);border-bottom:1px solid var(--line,#1d2a55)}
+.status-line .sl-main{display:flex;align-items:center;gap:8px;background:none;border:0;color:inherit;
+  font:inherit;padding:2px 0;cursor:pointer;text-align:left;min-width:0}
+.status-line .sl-main:disabled{cursor:default}
+.status-line .sl-text{overflow:hidden;text-overflow:ellipsis}
+.status-line .sl-dot{flex:none;width:9px;height:9px;border-radius:50%;background:var(--muted,#8ea0cc)}
+.status-line[data-level="ok"] .sl-main .sl-dot{background:var(--good,#3ddc97);box-shadow:0 0 6px var(--good,#3ddc97)}
+.status-line[data-level="warn"] .sl-main .sl-dot,.status-line[data-level="info"] .sl-main .sl-dot{background:var(--warn,#ffcf6b)}
+.status-line[data-level="bad"] .sl-main .sl-dot{background:var(--bad,#ff6b81);box-shadow:0 0 6px var(--bad,#ff6b81)}
+.status-line[data-level="bad"]{border-bottom-color:var(--bad,#ff6b81)}
+.status-line[data-level="warn"]{border-bottom-color:var(--warn,#ffcf6b)}
+.status-line .sl-when{margin-left:auto;color:var(--muted,#8ea0cc);font-size:12px;white-space:nowrap}
+.status-line .sl-list{flex-basis:100%;display:flex;flex-direction:column;gap:8px;padding:6px 0 4px}
+.status-line .sl-list[hidden]{display:none}
+.status-line .sl-item{display:flex;gap:8px;align-items:flex-start}
+.status-line .sl-item .sl-dot{margin-top:4px}
+.status-line .sl-critical .sl-dot{background:var(--bad,#ff6b81)}
+.status-line .sl-warning .sl-dot,.status-line .sl-info .sl-dot{background:var(--warn,#ffcf6b)}
+.status-line .sl-detail,.status-line .sl-since{color:var(--muted,#8ea0cc);font-size:12px}
+@media (max-width: 640px){
+  .status-line{padding:8px 14px}
+  .status-line .sl-main{min-height:44px;flex:1 1 100%}
+  .status-line .sl-when{margin-left:17px}
+}
