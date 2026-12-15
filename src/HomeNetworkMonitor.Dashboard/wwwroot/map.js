@@ -12,7 +12,21 @@
     view: (() => { try { return localStorage.getItem("tm.view") || "globe"; } catch { return "globe"; } })(),
     k: 1, home: null, layer: { points: [], arcs: [], shade: null, labels: [] },
     particles: [], comets: [], lastInteract: 0, dragging: false, hooks: {},
+    // The globe's idle auto-spin redraws every country ~30 times a second, the heaviest thing on
+    // the page. It stays off on a phone-sized screen and when the system asks for less motion; on
+    // anything else, the first seconds of spinning are timed and it stops if they run slow. The
+    // globe stays the view either way, and drag, zoom and click-to-fly work as before.
+    // spinOff says why it is off ("small", "reduced-motion", "slow"), or null while it spins.
+    spin: true, spinOff: null, spinFps: null,
   };
+  const SPIN_MIN_FPS = 25, SPIN_SAMPLE_S = 3;
+  function spinAllowedAtStart() {
+    const mq = q => window.matchMedia && window.matchMedia(q).matches;
+    if (mq("(max-width: 640px)")) return "small";
+    if (mq("(prefers-reduced-motion: reduce)")) return "reduced-motion";
+    return null;
+  }
+  M.spinOff = spinAllowedAtStart(); M.spin = !M.spinOff;
   let svg, wrap, root, gAtmo, gSphere, gLand, gGrat, gStatic, gParticles, gPts, gLabels, gLive, gComets, gHome, zoom;
   let pktNodes = [];
   let W = 1000, H = 500, proj, path, baseScale = 250, num2a2 = {}, feat50, feat110, countryPaths;
@@ -67,26 +81,36 @@
     svg.call(zoom);
     svg.call(d3.drag().filter(ev => M.view === "globe" && !ev.button)
       .on("start", () => { M.dragging = true; wrap.classList.add("grabbing"); })
-      .on("drag", ev => {
-        const r = proj.rotate(), s = 75 / (baseScale * M.k);
-        proj.rotate([r[0] + ev.dx * s * 3, Math.max(-75, Math.min(75, r[1] - ev.dy * s * 3)), r[2]]);
-        M.lastInteract = performance.now(); renderGeo(); render();
-      })
+      .on("drag", ev => { turnGlobe(ev.dx, ev.dy); renderGeo(); render(); })
       .on("end", () => { M.dragging = false; M.lastInteract = performance.now(); wrap.classList.remove("grabbing"); }));
     layout(true);
     new ResizeObserver(() => { layout(false); }).observe(wrap);
     requestAnimationFrame(loop);
   };
 
+  // Turns the globe by a pointer movement in pixels (a mouse drag, or one finger).
+  function turnGlobe(dx, dy) {
+    const r = proj.rotate(), s = 75 / (baseScale * M.k);
+    proj.rotate([r[0] + dx * s * 3, Math.max(-75, Math.min(75, r[1] - dy * s * 3)), r[2]]);
+    M.lastInteract = performance.now();
+  }
+
+  // The zoom behaviour takes every touch first and stops it there, so the drag above never sees
+  // a finger. On the globe a one-finger move arrives here as a pan instead: turn the globe by
+  // it, as a mouse drag does. Two fingers still pinch-zoom.
+  let lastT = null;
   function onZoom(ev) {
     M.k = ev.transform.k;
     M.lastInteract = performance.now();
+    const se = ev.sourceEvent, t = ev.transform, prev = lastT; lastT = t;
     if (M.view === "flat") {
       root.attr("transform", ev.transform);
       scaleMarks();
       positionStatic(); // keep arc widths/labels legible (non-scaling stroke handles width)
     } else {
       root.attr("transform", null);
+      if (se && se.type === "touchmove" && se.touches && se.touches.length === 1 && prev && prev.k === t.k)
+        turnGlobe(t.x - prev.x, t.y - prev.y);
       proj.scale(baseScale * M.k);
       renderGeo(); render();
     }
@@ -293,15 +317,24 @@
   }
 
   /* ------------------------------------------------------------------ animation loop */
-  let last = performance.now(), geoAcc = 0;
+  let last = performance.now(), geoAcc = 0, sampleT = 0, sampleN = 0;
   function loop(now) {
-    const dt = Math.min(0.1, (now - last) / 1000); last = now;
+    const rawDt = (now - last) / 1000, dt = Math.min(0.1, rawDt); last = now;
     if (!document.hidden && proj) {
-      // globe auto-spin when idle
-      if (M.view === "globe" && !M.dragging && now - M.lastInteract > 4000) {
+      // globe auto-spin when idle (see M.spin)
+      if (M.spin && M.view === "globe" && !M.dragging && now - M.lastInteract > 4000) {
         const r = proj.rotate(); proj.rotate([r[0] + dt * 4, r[1], r[2]]);
         geoAcc += dt;
         if (geoAcc > 1 / 30) { geoAcc = 0; renderGeo(); render(); }
+        // Time the first seconds of spinning, once. A gap over half a second (a background tab
+        // coming back, a debugger) is not a slow frame and is left out.
+        if (M.spinFps === null && rawDt < 0.5) {
+          sampleT += rawDt; sampleN++;
+          if (sampleT >= SPIN_SAMPLE_S) {
+            M.spinFps = Math.round(sampleN / sampleT);
+            if (M.spinFps < SPIN_MIN_FPS) { M.spin = false; M.spinOff = "slow"; }
+          }
+        }
       }
       // packet particles (nodes are created once in setLayer; only positions change per frame)
       const s = markScale(), r = (1.6 * s).toFixed(2);
