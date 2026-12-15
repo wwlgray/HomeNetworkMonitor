@@ -253,6 +253,46 @@ public sealed partial class SiteTests : IDisposable
         Assert.Equal(HttpStatusCode.BadRequest, forged.StatusCode);
     }
 
+    [Fact]
+    public async Task Home_is_paired_from_the_settings_tab_and_a_private_key_or_junk_is_refused()
+    {
+        var site = Site();
+        await CreateAdminAsync(site);
+        var client = Client(site);
+        await SignInAsync(client);
+        var settings = await client.GetFromJsonAsync<JsonElement>("/network/api/settings");
+        var item = settings.GetProperty("items").EnumerateArray().Single(i => i.GetProperty("key").GetString() == HomePushKey.SettingKey);
+        Assert.Equal("", item.GetProperty("value").GetString());
+        var token = settings.GetProperty("csrf").GetProperty("token").GetString();
+        HttpRequestMessage Save(Dictionary<string, string> values) => new(HttpMethod.Post, "/network/api/settings")
+        {
+            Content = JsonContent.Create(new { values }),
+            Headers = { { "X-CSRF-TOKEN", token } },
+        };
+        var (privatePem, publicPem) = HomeNetworkMonitor.Core.PushSigner.GenerateKeyPair();
+
+        // A private key pasted by mistake, and junk: refused, and the title beside them not written.
+        var wrong = await client.SendAsync(Save(new() { [HomePushKey.SettingKey] = privatePem, [SiteSettings.TitleKey] = "Cabin" }));
+        Assert.Equal(HttpStatusCode.BadRequest, wrong.StatusCode);
+        Assert.Contains("private key", await wrong.Content.ReadAsStringAsync());
+        Assert.Equal(HttpStatusCode.BadRequest, (await client.SendAsync(Save(new() { [HomePushKey.SettingKey] = "-----BEGIN PUBLIC KEY-----\nnope\n-----END PUBLIC KEY-----" }))).StatusCode);
+        using (var scope = site.Services.CreateScope())
+        {
+            Assert.Equal("Home Network Monitor", await scope.ServiceProvider.GetRequiredService<SiteSettings>().GetAsync(SiteSettings.TitleKey));
+            Assert.Null(await scope.ServiceProvider.GetRequiredService<HomePushKey>().GetAsync());
+        }
+
+        Assert.Equal(HttpStatusCode.OK, (await client.SendAsync(Save(new() { [HomePushKey.SettingKey] = publicPem }))).StatusCode);
+        var stored = (await client.GetFromJsonAsync<JsonElement>("/network/api/settings")).GetProperty("items").EnumerateArray()
+            .Single(i => i.GetProperty("key").GetString() == HomePushKey.SettingKey).GetProperty("value").GetString();
+        Assert.Equal(publicPem.Trim().Replace("\r\n", "\n"), stored!.Trim());
+
+        // And a push signed by that home is now taken.
+        var push = await Client(site).PostAsync("/network/push", NetworkPushTests.Envelope(
+            HomeNetworkMonitor.Core.PushKinds.Events, "{\"events\":[]}", privatePem));
+        Assert.Equal(HttpStatusCode.OK, push.StatusCode);
+    }
+
     [Theory]
     [InlineData(SiteSettings.AlertEmailKey, "not an address", "not an email address")]
     [InlineData(SiteSettings.TimeZoneKey, "Mars/Olympus", "not a time zone")]

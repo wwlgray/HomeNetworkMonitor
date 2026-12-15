@@ -13,7 +13,7 @@ namespace HomeNetworkMonitor.Web.Controllers;
 /// </summary>
 [Authorize]
 [TypeFilter(typeof(NetworkDatabaseFilter))]
-public sealed class SettingsController(SiteSettings settings, IAntiforgery antiforgery) : Controller
+public sealed class SettingsController(SiteSettings settings, HomePushKey homeKey, IAntiforgery antiforgery) : Controller
 {
     /// <summary>The antiforgery header name, shared with Program.cs and the page.</summary>
     public const string CsrfHeader = "X-CSRF-TOKEN";
@@ -24,6 +24,7 @@ public sealed class SettingsController(SiteSettings settings, IAntiforgery antif
         Response.Headers.CacheControl = "no-store";
         var tokens = antiforgery.GetAndStoreTokens(HttpContext);
         var view = await settings.ViewAsync(ct);
+        var key = await homeKey.GetAsync(ct);
         return Json(new
         {
             csrf = new { header = CsrfHeader, token = tokens.RequestToken },
@@ -40,6 +41,20 @@ public sealed class SettingsController(SiteSettings settings, IAntiforgery antif
                 min = s.Definition.Kind == SiteSettingKind.Number ? s.Definition.Min : (int?)null,
                 max = s.Definition.Kind == SiteSettingKind.Number ? s.Definition.Max : (int?)null,
                 choices = s.Definition.Choices,
+            }).Append(new
+            {
+                // Pairs a home with this site; kept in NetworkPushKey, where the push endpoint reads it.
+                key = HomePushKey.SettingKey,
+                label = "Home's public key",
+                group = "Home",
+                kind = "lines",
+                help = "Pairs your home service with this site. Copy it from home's Settings → Website → Public key. "
+                       + "Until one is saved, every push is refused. Replacing it pairs a different home.",
+                value = key ?? "",
+                from_default = key is null,
+                min = (int?)null,
+                max = (int?)null,
+                choices = (IReadOnlyList<string>?)null,
             }),
         });
     }
@@ -53,7 +68,19 @@ public sealed class SettingsController(SiteSettings settings, IAntiforgery antif
     public async Task<IActionResult> Save([FromBody] SaveRequest? request, CancellationToken ct)
     {
         if (request is null || request.Values.Count == 0) return BadRequest(new { ok = false, problems = new[] { "Nothing to save." } });
-        var problems = await settings.SaveAsync(request.Values, ct);
-        return problems.Count == 0 ? Json(new { ok = true }) : BadRequest(new { ok = false, problems });
+        // Home's key first: checked before anything is written, so a bad key saves nothing.
+        string? pem = null;
+        if (request.Values.Remove(HomePushKey.SettingKey, out var rawKey))
+        {
+            try { pem = HomePushKey.Validate(rawKey); }
+            catch (SiteSettingException ex) { return BadRequest(new { ok = false, problems = new[] { ex.Message } }); }
+        }
+        if (request.Values.Count > 0)
+        {
+            var problems = await settings.SaveAsync(request.Values, ct);
+            if (problems.Count > 0) return BadRequest(new { ok = false, problems });
+        }
+        if (pem is not null) await homeKey.SaveAsync(pem, User.Identity?.Name ?? "admin", ct);
+        return Json(new { ok = true });
     }
 }

@@ -16,7 +16,7 @@ public sealed class SiteOptions
     /// <summary>"Sqlite" (the default: no database server needed) or "SqlServer".</summary>
     public string DatabaseProvider { get; set; } = "Sqlite";
 
-    /// <summary>Where the SQLite file and the sign-in keys live. Default: App_Data next to the site.</summary>
+    /// <summary>Where the SQLite file and the sign-in keys live. Default: App_Data next to the executable.</summary>
     public string? DataDirectory { get; set; }
 
     /// <summary>The site's public address (https://example.com), for links in alert emails and as

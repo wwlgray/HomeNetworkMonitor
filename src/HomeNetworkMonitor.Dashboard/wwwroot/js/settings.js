@@ -55,6 +55,12 @@
         return `<select id="${id}" name="${name}">${(s.choices || []).map(c => `<option value="${esc(c)}"${c === s.value ? " selected" : ""}>${esc(c)}</option>`).join("")}</select>`;
       case "lines":
         return `<textarea id="${id}" name="${name}" rows="5" spellcheck="false">${esc(s.value)}</textarea>`;
+      case "readonly":
+        // Shown to be copied, never sent back (the key home gives the website, for one).
+        return s.value
+          ? `<textarea id="${id}" rows="4" readonly spellcheck="false">${esc(s.value)}</textarea>
+             <div><button type="button" class="ghost" data-copy="${id}">Copy</button></div>`
+          : `<div class="set-help">Not made yet: it appears here as soon as a Website URL is saved.</div>`;
       case "number":
         return `<input id="${id}" name="${name}" type="number" inputmode="numeric"${s.min != null ? ` min="${s.min}"` : ""}${s.max != null ? ` max="${s.max}"` : ""} value="${esc(s.value)}">`;
       default:
@@ -92,16 +98,26 @@
       </form>
       ${data.account ? `<div id="set-account"></div>` : ""}`;
     $("#set-form").addEventListener("submit", save);
+    document.querySelectorAll("#set-form [data-copy]").forEach(b => b.addEventListener("click", async () => {
+      const area = document.getElementById(b.dataset.copy);
+      area.select();
+      try { await navigator.clipboard.writeText(area.value); b.textContent = "Copied"; }
+      catch { b.textContent = "Selected - press Ctrl+C"; }
+      setTimeout(() => { b.textContent = "Copy"; }, 2500);
+    }));
     $("#set-form").addEventListener("change", applyDepends);
     applyDepends();
   }
 
-  // A row that depends on a choice ("peplink") shows only while that choice is picked.
+  // A row that depends on a choice ("peplink") shows only while that choice is picked - when the
+  // choice is in the same group (the router's own fields follow the router type). A row in another
+  // group stays visible whatever the choice: the Website group says "peplink" too, but pushing to
+  // the website works with any router, and hiding it left no way to set the site's address.
   function applyDepends() {
-    const choices = [...document.querySelectorAll("#set-form select")];
     for (const row of document.querySelectorAll("#set-form .set-row[data-depends]")) {
       const want = row.dataset.depends;
-      const owner = choices.find(sel => [...sel.options].some(o => o.value === want));
+      const group = row.closest(".set-group");
+      const owner = [...group.querySelectorAll("select")].find(sel => [...sel.options].some(o => o.value === want));
       row.hidden = owner ? owner.value !== want : false;
     }
   }
@@ -110,6 +126,7 @@
     const el = document.getElementById(`set-${s.key}`);
     if (!el) return null;
     if (s.kind === "bool") return el.checked ? "1" : "0";
+    if (s.kind === "readonly") return null;
     return el.value;
   }
 

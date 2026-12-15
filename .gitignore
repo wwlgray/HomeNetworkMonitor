@@ -28,3 +28,6 @@ private/
 *.crt
 *.csr
 .secrets/
+
+# The website homepage's screenshots (demo data only) are part of the site.
+!src/HomeNetworkMonitor.Web/wwwroot/img/*.png

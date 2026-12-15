@@ -408,6 +408,16 @@ app.MapGet("/api/settings", (Store store, HttpContext context, IAntiforgery anti
             choices = SettingsStore.Find(s.Key)?.Choices,
             // A secret carries `set`, never `value`. That is the contract the tests hold.
             value = s.Value, set = s.Set, from_default = s.FromDefault,
+        }).Append(new
+        {
+            // What the website needs to pair with this service: the public half of the push key.
+            // Shown, never saved from here - the private half never leaves the service.
+            key = SettingsStore.SitePublicKeyKey, label = "Public key (paste this into the website)", kind = "readonly",
+            group = "Website",
+            help = "The website checks every push with this key. Copy it into the website's Settings → Home → Home's public key.",
+            depends_on = (string?)"peplink",
+            choices = (IReadOnlyList<string>?)null,
+            value = PushKeys.PublicKeyPem(store), set = false, from_default = false,
         }),
     });
 }).RequireAuthorization();
@@ -711,6 +721,7 @@ static IResult LoginPage(HttpContext context, IAntiforgery antiforgery, Store st
         <!DOCTYPE html>
         <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
         <title>Sign in · {{title}}</title>
+        <link rel="icon" type="image/png" sizes="32x32" href="{{DashboardConfig.StaticPrefix}}/icons/hnm-32.png">
         <style>
           body{margin:0;min-height:100vh;display:grid;place-items:center;background:#060a1a;color:#dfe8ff;font:15px/1.5 system-ui,Segoe UI,Roboto,sans-serif}
           form{width:min(360px,90vw);padding:28px;border:1px solid #1d2a55;border-radius:14px;background:#0b1230}

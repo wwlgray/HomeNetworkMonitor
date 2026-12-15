@@ -1,12 +1,6 @@
 <Project>
 
-  <!--
-    Shared by everything under src/ and tests/.
-
-    server-dotnet/ has its own copy with the same contents: that tree is the older site and it
-    builds on its own. MSBuild stops at the first Directory.Build.props it finds going up from a
-    project, so server-dotnet projects keep using theirs and nothing here reaches into it.
-  -->
+  <!-- Shared by everything under src/ and tests/. -->
 
   <PropertyGroup>
     <Nullable>enable</Nullable>

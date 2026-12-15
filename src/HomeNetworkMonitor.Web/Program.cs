@@ -12,10 +12,13 @@ using Microsoft.EntityFrameworkCore;
 // signs in and sees the dashboard at /network from anywhere. The root (/) is the public project
 // homepage. SQLite by default, SQL Server by configuration.
 
-var builder = WebApplication.CreateBuilder(args);
+// The content root (and with it wwwroot, the scripts and the default data folder) is the folder the
+// executable lives in, not the working directory: started from anywhere else, the site would
+// otherwise look for its files there and serve none of them.
+var builder = WebApplication.CreateBuilder(new WebApplicationOptions { Args = args, ContentRootPath = AppContext.BaseDirectory });
 
 var site = builder.Configuration.GetSection(SiteOptions.SectionName).Get<SiteOptions>() ?? new SiteOptions();
-var contentRoot = builder.Environment.ContentRootPath;
+var contentRoot = AppContext.BaseDirectory;
 var connectionString = SiteDatabase.ConnectionString(builder.Configuration, site, contentRoot);
 
 // ------------------------------------------------------------------ command line
@@ -36,6 +39,7 @@ builder.Services.AddMemoryCache();
 builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddScoped<SiteSettings>();
 builder.Services.AddScoped<AdminAccounts>();
+builder.Services.AddScoped<HomePushKey>();
 builder.Services.AddSingleton<PasskeyChallenges>();
 builder.Services.AddScoped<IEmailSender, SmtpEmailSender>();
 // The prune, after the retention in Settings; and the alerts: "home has gone quiet" and the
