@@ -179,9 +179,13 @@ public static class SiteDatabase
             if (missing.Count > 0)
                 logger.LogWarning("Database: scripts not applied yet: {Missing}. Run them from Database/SqlServer, or the db-init command.", string.Join(", ", missing));
         }
-        catch (Exception ex) when (ex is System.Data.Common.DbException or InvalidOperationException)
+        catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            logger.LogWarning("Database: could not read SiteSchemaScript ({Message}). Run the scripts in Database/SqlServer, or the db-init command.", ex.Message);
+            // This check only exists to warn. It must never stop the site: on one host the app
+            // pool's account could not list Database/SqlServer, and the uncaught error killed every
+            // start (502.5).
+            logger.LogWarning("Database: could not check the applied scripts ({Type}: {Message}). If the site cannot read its tables, run the scripts in Database/SqlServer, or the db-init command.",
+                ex.GetType().Name, ex.Message);
         }
     }
 }
