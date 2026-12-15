@@ -210,6 +210,7 @@ if (!demoMode) ApplyRouterSettings();
 // called again after every settings save, so turning pushing on needs no restart.
 var publisher = new SitePublisher(store, ingest, inventory, routerPoller);
 publisher.ApplySettings(); // reads the stored site URL, if any
+publisher.UseRadios(radioPoller);
 builder.Services.AddSingleton(publisher);
 
 if (demoMode)
@@ -509,12 +510,16 @@ app.MapPost("/api/devices/edit", async (HttpContext context, Store store) =>
 }).RequireAuthorization().DisableAntiforgery();
 
 // The link tab: both radios' latest readings and the chosen window's series. No addresses.
-app.MapGet("/api/link", (Store store, RadioPoller radios, string? window) =>
-    Results.Json(LinkApi.Build(store, radios, window ?? "24h", DateTimeOffset.UtcNow),
+app.MapGet("/api/link", (Store store, RadioPoller radios, string? window, string? viewing) =>
+{
+    // The Link tab says it is open: poll every second while it stays open.
+    if (viewing == "1") radios.MarkViewed();
+    return Results.Json(LinkApi.Build(store, radios, window ?? "24h", DateTimeOffset.UtcNow),
         new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web)
         {
             PropertyNamingPolicy = System.Text.Json.JsonNamingPolicy.SnakeCaseLower,
-        })).RequireAuthorization();
+        });
+}).RequireAuthorization();
 
 app.MapGet("/api/devices/ips", (Store store, HttpContext context) =>
     DashboardApi.MapIpEndpoint(store, context)).RequireAuthorization();

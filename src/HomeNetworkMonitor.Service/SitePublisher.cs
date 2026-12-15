@@ -113,6 +113,45 @@ public sealed class SitePublisher : IDisposable
         _poller = poller ?? throw new ArgumentNullException(nameof(poller));
         _http = http ?? new HttpClient { Timeout = TimeSpan.FromSeconds(20) };
         _loop = Task.Run(() => LoopAsync(_stop.Token));
+        _linkLoop = Task.Run(() => LinkLiveLoopAsync(_stop.Token));
+    }
+
+    private readonly Task _linkLoop;
+    private RadioPoller? _radios;
+    private bool _siteLinkViewer;
+
+    /// <summary>The radio poller, for the near-live link pushes: while the site says its Link tab
+    /// is open, the poller is kept at its fast rate and its newest readings go up every
+    /// <see cref="PushKinds.LinkLiveSeconds"/> seconds.</summary>
+    public void UseRadios(RadioPoller radios) => _radios = radios;
+
+    /// <summary>True while the site's last answer said someone has its Link tab open.</summary>
+    public bool SiteLinkViewer { get { lock (_gate) return _siteLinkViewer; } }
+
+    private async Task LinkLiveLoopAsync(CancellationToken cancellation)
+    {
+        while (!cancellation.IsCancellationRequested)
+        {
+            try { await Task.Delay(TimeSpan.FromSeconds(PushKinds.LinkLiveSeconds), cancellation); }
+            catch (OperationCanceledException) { break; }
+            try { await LinkLiveTickAsync(cancellation); }
+            catch (OperationCanceledException) { break; }
+            catch { /* a failed live push is skipped; the next tick tries again */ }
+        }
+    }
+
+    /// <summary>One near-live link push, when the site says a viewer is there. Internal so a
+    /// test drives it without the clock.</summary>
+    internal async Task<bool> LinkLiveTickAsync(CancellationToken cancellation)
+    {
+        string url, key;
+        bool viewer, accepts;
+        lock (_gate) { url = _url; key = _privateKeyPem; viewer = _siteLinkViewer; accepts = _siteAcceptsLink; }
+        if (!viewer || !accepts || url.Length == 0 || _radios is not { } radios) return false;
+        radios.MarkViewed(PushKinds.LinkLiveSeconds * 2);
+        if (BuildLink(radios.LatestLive()) is not { } push) return false;
+        return await SendAsync(PushKinds.Link, PushPayloadJson.Write(push with { Live = true }), url, key, cancellation,
+            answerRequests: false);
     }
 
     /// <summary>
@@ -365,7 +404,12 @@ public sealed class SitePublisher : IDisposable
             // again: the site lists the request until it is filled, so answering inside an answer
             // would start the same request over, inside itself.
             var answer = await ReadResponseAsync(response, cancellation);
-            lock (_gate) { _siteAcceptsBackfill = answer.AcceptsBackfill; _siteAcceptsLink = answer.AcceptsLink; }
+            lock (_gate)
+            {
+                _siteAcceptsBackfill = answer.AcceptsBackfill;
+                _siteAcceptsLink = answer.AcceptsLink;
+                _siteLinkViewer = answer.LinkViewerActive;
+            }
             if (answerRequests)
                 foreach (var request in answer.HistoryRequests) await AnswerHistoryAsync(request, url, privateKeyPem, cancellation);
             return true;
@@ -404,9 +448,9 @@ public sealed class SitePublisher : IDisposable
 
     /// <summary>The radio link's newest reading of each end, address-free. Null when there is
     /// nothing to send.</summary>
-    internal LinkPush? BuildLink()
+    internal LinkPush? BuildLink(IReadOnlyList<RadioSample>? from = null)
     {
-        var latest = _store.LatestRadioSamples();
+        var latest = from ?? _store.LatestRadioSamples();
         if (latest.Count == 0) return null;
         return new LinkPush
         {
@@ -1065,6 +1109,7 @@ public sealed class SitePublisher : IDisposable
     {
         _stop.Cancel();
         try { _loop.Wait(TimeSpan.FromSeconds(5)); } catch { /* shutting down */ }
+        try { _linkLoop.Wait(TimeSpan.FromSeconds(5)); } catch { /* shutting down */ }
         _stop.Dispose();
         _http.Dispose();
     }

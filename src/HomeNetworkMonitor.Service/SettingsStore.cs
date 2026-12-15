@@ -97,15 +97,17 @@ public static class SettingsStore
         new(TitleKey, "Page title", SettingKind.Text, "Display",
             "Shown in the browser tab and on the login page.", Default: "Home Network Monitor"),
         new(RadioAHostKey, "Radio A", SettingKind.Text, "Radio link",
-            "The first radio's IP address or host name (HTTPS). Leave empty to turn the link tab off."),
+            "The first radio's IP address or host name. Leave empty to turn the link tab off."),
         new(RadioBHostKey, "Radio B", SettingKind.Text, "Radio link",
             "The second radio's IP address or host name."),
         new(RadioUserKey, "Radio user", SettingKind.Text, "Radio link",
-            "A read-only airOS user, the same on both radios."),
+            "Optional: a read-only airOS user, the same on both radios. With it, status.cgi fills what SNMP " +
+            "lacks (capacity, link score, the far end's port and uptime) once a minute, and stands in when SNMP fails."),
         new(RadioPasswordKey, "Radio password", SettingKind.Secret, "Radio link",
             "Stored, but never shown again once saved."),
         new(RadioSnmpCommunityKey, "Radio SNMP community", SettingKind.Secret, "Radio link",
-            "Optional, read-only: used when the HTTPS status read fails. Blank keeps what is stored."),
+            "The radios' own read-only v2c community (not the router's): the first source, read every 5 seconds " +
+            "and every second while the Link tab is open. Blank keeps what is stored."),
         new(RadioRepinKey, "Trust the radios' certificates again", SettingKind.Bool, "Radio link",
             "Each radio's certificate is remembered on first contact and a different one is refused. " +
             "Turn this on and save after replacing a radio or resetting its certificate.", Default: "0"),

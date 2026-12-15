@@ -42,6 +42,9 @@ public static class PushKinds
     /// that says it accepts it (<see cref="PushResponse.AcceptsLink"/>).</summary>
     public const string Link = "link";
 
+    /// <summary>How often the link's readings are pushed while the site's Link tab is open.</summary>
+    public const int LinkLiveSeconds = 2;
+
     /// <summary>A backfill window: older history goes in hours, which is what the 7- and 30-day
     /// views draw, and keeps thirty days to 720 windows.</summary>
     public const int BackfillWindowSeconds = 3600;
@@ -433,6 +436,12 @@ public sealed record PushResponse
     /// <summary>True when the site takes <see cref="PushKinds.Link"/> pushes.</summary>
     [JsonPropertyName("accepts_link")]
     public bool AcceptsLink { get; init; }
+
+    /// <summary>True while someone has the site's Link tab open. Home then pushes the link's
+    /// newest readings every <see cref="PushKinds.LinkLiveSeconds"/> seconds, marked
+    /// <see cref="LinkPush.Live"/>, until an answer says the viewer has gone.</summary>
+    [JsonPropertyName("link_viewer_active")]
+    public bool LinkViewerActive { get; init; }
 }
 
 /// <summary>The radio link's newest reading of each end. A radio is "a" or "b" and an end is
@@ -441,6 +450,12 @@ public sealed record LinkPush
 {
     [JsonPropertyName("ends")]
     public IReadOnlyList<LinkEnd> Ends { get; init; } = [];
+
+    /// <summary>A near-live reading sent because someone is watching the site's Link tab. The
+    /// site shows it on its Live chart and does not keep it; the five-minute pushes are the
+    /// history.</summary>
+    [JsonPropertyName("live")]
+    public bool Live { get; init; }
 }
 
 public sealed record LinkEnd

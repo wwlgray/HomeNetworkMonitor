@@ -1003,6 +1003,46 @@ public class SitePublisherTests : IDisposable
     }
 
     [Fact]
+    public async Task While_the_site_has_a_link_viewer_the_link_goes_up_live_and_stops_when_they_leave()
+    {
+        Seed();
+        var viewer = true;
+        _site.Answer = _ => new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent(JsonSerializer.Serialize(new PushResponse { AcceptsLink = true, LinkViewerActive = viewer }),
+                Encoding.UTF8, "application/json"),
+        };
+        _store.SetSetting(SettingsStore.SiteUrlKey, "https://example.com");
+        using var radios = new RadioPoller(_store);
+        radios.UseFake(DemoData.LinkReading);
+        await radios.PollOnceAsync(DateTimeOffset.UtcNow, CancellationToken.None);
+        using var publisher = SeededPublisher();
+        publisher.UseRadios(radios);
+        publisher.ApplySettings();
+
+        // Nothing goes up live until the site has said a viewer is there.
+        Assert.False(await publisher.LinkLiveTickAsync(CancellationToken.None));
+        await publisher.TickForTestAsync(CancellationToken.None);
+        Assert.True(publisher.SiteLinkViewer);
+
+        Assert.True(await publisher.LinkLiveTickAsync(CancellationToken.None));
+        var live = _site.Received.Last(r => r.Kind == PushKinds.Link);
+        var sent = PushPayloadJson.Read<LinkPush>(JsonNode.Parse(live.Body)!["payload"]!.GetValue<string>())!;
+        Assert.True(sent.Live);
+        Assert.Equal(4, sent.Ends.Count); // both radios, both ends
+        Assert.True(radios.Viewed);       // the poller is kept at its fast rate meanwhile
+        Assert.DoesNotMatch(@"(?i)([0-9a-f]{2}:){5}[0-9a-f]{2}", live.Body);
+
+        // The viewer leaves: the next answer says so, and the live pushes stop.
+        viewer = false;
+        Assert.True(await publisher.LinkLiveTickAsync(CancellationToken.None));
+        Assert.False(publisher.SiteLinkViewer);
+        var before = _site.Received.Count;
+        Assert.False(await publisher.LinkLiveTickAsync(CancellationToken.None));
+        Assert.Equal(before, _site.Received.Count);
+    }
+
+    [Fact]
     public async Task A_push_that_fails_is_counted_and_the_last_error_shown()
     {
         _site.Answer = _ => new HttpResponseMessage(HttpStatusCode.InternalServerError)

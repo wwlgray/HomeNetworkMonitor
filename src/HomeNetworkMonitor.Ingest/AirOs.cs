@@ -212,10 +212,12 @@ public sealed class AirOsClient : IDisposable
 }
 
 /// <summary>
-/// The SNMP fallback, read-only v2c, from Ubiquiti's UBNT-AirMAX-MIB (enterprise 41112). Used when
-/// the HTTPS status read fails and a community is set. The OIDs are the MIB's own; SNMP gives
-/// fewer fields than status.cgi (no per-direction link score, no Ethernet speed), and those stay
-/// null rather than guessed.
+/// The radio's SNMP read, v2c read-only - the first source when a community is set. The airMAX
+/// figures come from Ubiquiti's UBNT-AirMAX-MIB (enterprise 41112); throughput from IF-MIB's
+/// 64-bit octet counters on the wireless interface (a rate needs two readings, so the poller
+/// works it out), the Ethernet port's speed from ifHighSpeed, and uptime from sysUpTime. SNMP has
+/// no per-direction link score, no capacity in kbps and nothing of the far end's own port or
+/// uptime; those come from status.cgi when a login is set, or stay null rather than guessed.
 /// </summary>
 public static class AirMaxSnmp
 {
@@ -232,6 +234,20 @@ public static class AirMaxSnmp
     public const string StaNoiseFloor = "1.3.6.1.4.1.41112.1.4.7.1.4";
     public const string StaDistance = "1.3.6.1.4.1.41112.1.4.7.1.5";
 
+    // IF-MIB / SNMPv2-MIB.
+    public const string IfName = "1.3.6.1.2.1.31.1.1.1.1";
+    public const string IfHcInOctets = "1.3.6.1.2.1.31.1.1.1.6";
+    public const string IfHcOutOctets = "1.3.6.1.2.1.31.1.1.1.10";
+    public const string IfHighSpeed = "1.3.6.1.2.1.31.1.1.1.15";
+    public const string SysUpTime = "1.3.6.1.2.1.1.3.0";
+
+    /// <summary>Keys the read adds next to the airMAX columns: the wireless interface's octet
+    /// counters, the Ethernet port's speed (Mbps) and the uptime (hundredths of a second).</summary>
+    public const string WirelessInKey = "if.wireless.in";
+    public const string WirelessOutKey = "if.wireless.out";
+    public const string EthernetSpeedKey = "if.eth.speed";
+    public const string UptimeKey = "sys.uptime";
+
     public static readonly string[] Columns =
         [RadioFreq, RadioDistance, WlSignal, WlNoiseFloor, WlTxRate, WlRxRate, WlChanWidth,
          AirMaxQuality, AirMaxCapacity, StaSignal, StaNoiseFloor, StaDistance];
@@ -241,25 +257,66 @@ public static class AirMaxSnmp
     /// tested without a radio.
     /// </summary>
     public static (RadioSample Local, RadioSample? Remote) FromColumns(IReadOnlyDictionary<string, long> first,
-        string radio, long t)
+        string radio, long t, double? rxKbps = null, double? txKbps = null)
     {
         double? D(string oid) => first.TryGetValue(oid, out var v) ? v : null;
         int? I(string oid) => first.TryGetValue(oid, out var v) ? (int)v : null;
         string? R(string oid) => first.TryGetValue(oid, out var v) ? v.ToString(System.Globalization.CultureInfo.InvariantCulture) : null;
         var local = new RadioSample(t, radio, "local", AirOsStatus.SourceSnmp,
             SignalDbm: D(WlSignal), NoiseDbm: D(WlNoiseFloor), LinkScore: D(AirMaxQuality), CapacityKbps: null,
-            RxKbps: null, TxKbps: null, TxRate: R(WlTxRate), RxRate: R(WlRxRate),
-            FrequencyMhz: I(RadioFreq), ChannelMhz: I(WlChanWidth), DistanceM: I(RadioDistance), UptimeS: null, EthMbps: null);
+            RxKbps: rxKbps, TxKbps: txKbps, TxRate: R(WlTxRate), RxRate: R(WlRxRate),
+            FrequencyMhz: I(RadioFreq), ChannelMhz: I(WlChanWidth), DistanceM: I(RadioDistance),
+            UptimeS: first.TryGetValue(UptimeKey, out var ticks) ? ticks / 100 : null,
+            EthMbps: first.TryGetValue(EthernetSpeedKey, out var speed) && speed > 0 ? (int)speed : null);
         if (!first.ContainsKey(StaSignal)) return (local, null);
         var remote = new RadioSample(t, radio, "remote", AirOsStatus.SourceSnmp,
             SignalDbm: D(StaSignal), NoiseDbm: D(StaNoiseFloor), LinkScore: null, CapacityKbps: null,
-            RxKbps: null, TxKbps: null, TxRate: local.RxRate, RxRate: local.TxRate,
+            // A point-to-point link: the far end receives what this end sends, and sends what it
+            // receives.
+            RxKbps: txKbps, TxKbps: rxKbps, TxRate: local.RxRate, RxRate: local.TxRate,
             FrequencyMhz: local.FrequencyMhz, ChannelMhz: local.ChannelMhz, DistanceM: I(StaDistance) ?? local.DistanceM,
             UptimeS: null, EthMbps: null);
         return (local, remote);
     }
 
-    /// <summary>Walks each column and keeps its first row. Throws on timeout or refusal.</summary>
+    /// <summary>The wireless interface (airOS names it ath0; wlan0 on some builds) and the first
+    /// wired port (eth0), by ifName. Pure, so it is tested without a radio.</summary>
+    public static (uint? Wireless, uint? Ethernet) PickInterfaces(IEnumerable<(uint Index, string Name)> interfaces)
+    {
+        var list = interfaces.ToList();
+        uint? Find(Func<string, bool> match) => list.Where(i => match(i.Name)).Select(i => (uint?)i.Index).FirstOrDefault();
+        return (Find(n => n.StartsWith("ath", StringComparison.Ordinal)) ?? Find(n => n.StartsWith("wlan", StringComparison.Ordinal)),
+                Find(n => n == "eth0") ?? Find(n => n.StartsWith("eth", StringComparison.Ordinal)));
+    }
+
+    /// <summary>A rate in kbps from two octet-counter readings, or null when there is no earlier
+    /// reading, no time passed, or the counter went backwards (the radio restarted).</summary>
+    public static double? RateKbps(long? before, long? now, double seconds) =>
+        before is { } b && now is { } n && n >= b && seconds > 0 ? Math.Round((n - b) * 8 / 1000.0 / seconds, 1) : null;
+
+    /// <summary>Fills what SNMP left empty from a status.cgi reading of the same end: capacity,
+    /// the per-direction link score, the far end's uptime and Ethernet speed. SNMP's own figures
+    /// win where both have one.</summary>
+    public static RadioSample Fill(RadioSample snmp, RadioSample? http) => http is null ? snmp : snmp with
+    {
+        SignalDbm = snmp.SignalDbm ?? http.SignalDbm,
+        NoiseDbm = snmp.NoiseDbm ?? http.NoiseDbm,
+        LinkScore = http.LinkScore ?? snmp.LinkScore,
+        CapacityKbps = snmp.CapacityKbps ?? http.CapacityKbps,
+        RxKbps = snmp.RxKbps ?? http.RxKbps,
+        TxKbps = snmp.TxKbps ?? http.TxKbps,
+        TxRate = snmp.TxRate ?? http.TxRate,
+        RxRate = snmp.RxRate ?? http.RxRate,
+        FrequencyMhz = snmp.FrequencyMhz ?? http.FrequencyMhz,
+        ChannelMhz = snmp.ChannelMhz ?? http.ChannelMhz,
+        DistanceM = snmp.DistanceM ?? http.DistanceM,
+        UptimeS = snmp.UptimeS ?? http.UptimeS,
+        EthMbps = snmp.EthMbps ?? http.EthMbps,
+    };
+
+    /// <summary>Walks each airMAX column and keeps its first row, then reads the wireless
+    /// interface's counters, the Ethernet port's speed and the uptime. Throws on timeout or
+    /// refusal of the airMAX walk; the IF-MIB figures are best-effort.</summary>
     public static async Task<IReadOnlyDictionary<string, long>> ReadAsync(string host, string community,
         CancellationToken cancellation)
     {
@@ -276,6 +333,43 @@ public static class AirMaxSnmp
             if (value is Integer32 i) result[column] = i.ToInt32();
             else if (value is Gauge32 g) result[column] = g.ToUInt32();
             else if (value is Counter32 c) result[column] = c.ToUInt32();
+        }
+        try
+        {
+            var names = new List<Variable>();
+            await Task.Run(() => Messenger.Walk(VersionCode.V2, endpoint, new OctetString(community),
+                new ObjectIdentifier(IfName), names, 3000, WalkMode.WithinSubtree), cancellation);
+            var interfaces = names.Select(v => (Index: v.Id.ToNumerical()[^1], Name: v.Data.ToString())).ToList();
+            var (wireless, ethernet) = PickInterfaces(interfaces);
+            var ask = new List<Variable> { new(new ObjectIdentifier(SysUpTime)) };
+            if (wireless is { } w)
+            {
+                ask.Add(new Variable(new ObjectIdentifier($"{IfHcInOctets}.{w}")));
+                ask.Add(new Variable(new ObjectIdentifier($"{IfHcOutOctets}.{w}")));
+            }
+            if (ethernet is { } e) ask.Add(new Variable(new ObjectIdentifier($"{IfHighSpeed}.{e}")));
+            var got = await Task.Run(() => Messenger.Get(VersionCode.V2, endpoint, new OctetString(community), ask, 3000), cancellation);
+            foreach (var v in got)
+            {
+                var oid = v.Id.ToString();
+                long? n = v.Data switch
+                {
+                    Counter64 c64 => unchecked((long)c64.ToUInt64()),
+                    TimeTicks tt => tt.ToUInt32(),
+                    Gauge32 g32 => g32.ToUInt32(),
+                    Integer32 i32 => i32.ToInt32(),
+                    _ => null,
+                };
+                if (n is null) continue;
+                if (oid == SysUpTime) result[UptimeKey] = n.Value;
+                else if (oid.StartsWith(IfHcInOctets + ".", StringComparison.Ordinal)) result[WirelessInKey] = n.Value;
+                else if (oid.StartsWith(IfHcOutOctets + ".", StringComparison.Ordinal)) result[WirelessOutKey] = n.Value;
+                else if (oid.StartsWith(IfHighSpeed + ".", StringComparison.Ordinal)) result[EthernetSpeedKey] = n.Value;
+            }
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            // IF-MIB is extra: the airMAX figures stand on their own without it.
         }
         return result;
     }

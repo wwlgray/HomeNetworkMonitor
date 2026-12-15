@@ -5,14 +5,35 @@ using HomeNetworkMonitor.Ingest;
 namespace HomeNetworkMonitor.Service;
 
 /// <summary>
-/// Polls the two link radios every <see cref="Interval"/>: airOS's status.cgi over HTTPS with the
-/// read-only user, and - when that fails and a community is set - the airMAX SNMP fallback. Each
-/// reading lands in the store as two samples (this end and the far end). A radio with no host is
-/// not polled at all. Errors never stop the loop; the health page shows them.
+/// Polls the two link radios: every second while someone is looking at the link (the home Link
+/// tab, or the site's while it says a viewer is there), every five seconds otherwise. SNMP comes
+/// first when the radios' community is set - airMAX figures plus IF-MIB throughput, port speed and
+/// uptime. airOS's status.cgi over HTTPS, with the read-only user, fills only what SNMP lacks
+/// (capacity, the per-direction link score, the far end's port and uptime), at most once a
+/// minute, and only when a login is set; it is the whole reading when SNMP is off or fails.
+/// Every reading goes to a five-minute live buffer (the Live chart); one reading per radio every
+/// <see cref="StoreEvery"/> lands in the store as two samples (this end and the far end). A radio
+/// with no host is not polled at all. Errors never stop the loop; the health page shows them.
 /// </summary>
 public sealed class RadioPoller : IDisposable
 {
-    public static readonly TimeSpan Interval = TimeSpan.FromSeconds(20);
+    /// <summary>The poll interval while nobody is looking.</summary>
+    public static readonly TimeSpan Interval = TimeSpan.FromSeconds(5);
+
+    /// <summary>The poll interval while the link is being watched.</summary>
+    public static readonly TimeSpan ViewedInterval = TimeSpan.FromSeconds(1);
+
+    /// <summary>How often a reading is stored: the 5-second readings, whatever the poll rate.</summary>
+    public const int StoreEvery = 5;
+
+    /// <summary>How often status.cgi is asked for the figures SNMP lacks.</summary>
+    public static readonly TimeSpan ExtrasEvery = TimeSpan.FromSeconds(60);
+
+    /// <summary>status.cgi figures older than this are not merged into an SNMP reading.</summary>
+    public static readonly TimeSpan ExtrasFreshFor = TimeSpan.FromMinutes(3);
+
+    /// <summary>How much the live buffer holds.</summary>
+    public const int LiveSeconds = 300;
     public static readonly string[] Radios = ["a", "b"];
 
     private readonly Store _store;
@@ -23,6 +44,38 @@ public sealed class RadioPoller : IDisposable
     private readonly object _gate = new();
     private readonly CancellationTokenSource _stop = new();
     private Task? _loop;
+    private DateTimeOffset _viewedUntil;
+    private readonly Dictionary<string, long> _lastStored = [];
+    private readonly Dictionary<string, (DateTimeOffset At, long? In, long? Out)> _counters = [];
+    private readonly Dictionary<string, (DateTimeOffset At, RadioSample Local, RadioSample? Remote)> _extras = [];
+    private readonly Dictionary<string, DateTimeOffset> _extrasTried = [];
+    private readonly Dictionary<(string Radio, string End), LinkedList<RadioSample>> _live = [];
+
+    /// <summary>Someone is looking at the link: poll every second for the next
+    /// <paramref name="seconds"/> seconds.</summary>
+    public void MarkViewed(int seconds = 4)
+    {
+        var until = DateTimeOffset.UtcNow.AddSeconds(seconds);
+        lock (_gate) if (until > _viewedUntil) _viewedUntil = until;
+    }
+
+    /// <summary>True while someone is looking at the link.</summary>
+    public bool Viewed { get { lock (_gate) return DateTimeOffset.UtcNow < _viewedUntil; } }
+
+    /// <summary>The live buffer's readings of one end since <paramref name="since"/>, oldest first.</summary>
+    public IReadOnlyList<RadioSample> Live(string radio, string end, long since)
+    {
+        lock (_gate)
+            return _live.TryGetValue((radio, end), out var list) ? [.. list.Where(s => s.T >= since)] : [];
+    }
+
+    /// <summary>The newest reading of each end, from the live buffer (fresher than the store
+    /// while the link is watched).</summary>
+    public IReadOnlyList<RadioSample> LatestLive()
+    {
+        lock (_gate)
+            return [.. _live.Values.Where(l => l.Count > 0).Select(l => l.Last!.Value).OrderBy(s => s.Radio).ThenBy(s => s.End)];
+    }
 
     public RadioPoller(Store store,
         Func<string, string, string, CertificatePin, AirOsClient>? clientFactory = null,
@@ -74,10 +127,22 @@ public sealed class RadioPoller : IDisposable
     {
         while (!cancellation.IsCancellationRequested)
         {
-            try { await PollOnceAsync(DateTimeOffset.UtcNow, cancellation); }
+            var started = DateTimeOffset.UtcNow;
+            try { await PollOnceAsync(started, cancellation); }
             catch (OperationCanceledException) { break; }
             catch { /* never kills the loop; each radio's error is in its status */ }
-            try { await Task.Delay(Interval, cancellation); }
+            // Wait out the interval a second at a time, so a viewer arriving mid-wait is served
+            // within a second rather than at the end of the slow interval.
+            try
+            {
+                while (!cancellation.IsCancellationRequested)
+                {
+                    var due = started + (Viewed ? ViewedInterval : Interval);
+                    var left = due - DateTimeOffset.UtcNow;
+                    if (left <= TimeSpan.Zero) break;
+                    await Task.Delay(left < ViewedInterval ? left : ViewedInterval, cancellation);
+                }
+            }
             catch (OperationCanceledException) { break; }
         }
     }
@@ -92,7 +157,7 @@ public sealed class RadioPoller : IDisposable
         {
             foreach (var radio in Radios)
             {
-                Store(fake(radio, now.ToUnixTimeSeconds()));
+                Keep(radio, fake(radio, now.ToUnixTimeSeconds()), now.ToUnixTimeSeconds());
                 lock (_gate) _status[radio] = new RadioStatus(true, true, "demo", null, false, now);
             }
             return;
@@ -106,43 +171,134 @@ public sealed class RadioPoller : IDisposable
                 continue;
             }
             var t = now.ToUnixTimeSeconds();
-            var client = ClientFor(radio, host, user, password);
+            var login = user.Length > 0;
             string? error = null;
-            try
-            {
-                var status = await client.StatusAsync(cancellation);
-                Store(AirOsStatus.Parse(status, radio, t));
-                SavePin(radio, client.Pin);
-                lock (_gate) _status[radio] = new RadioStatus(true, true, AirOsStatus.SourceHttp, null, false, now);
-                continue;
-            }
-            catch (Exception ex) when (ex is not OperationCanceledException || !cancellation.IsCancellationRequested)
-            {
-                error = client.Pin.Mismatch
-                    ? "the radio's certificate changed - refused (turn on \"Trust the radios' certificates again\" if expected)"
-                    : Short(ex.Message);
-            }
+            var mismatch = false;
 
+            // SNMP first.
             if (community.Length > 0)
             {
                 try
                 {
                     var columns = await _snmp(host, community, cancellation);
-                    Store(AirMaxSnmp.FromColumns(columns, radio, t));
-                    lock (_gate) _status[radio] = new RadioStatus(true, true, AirOsStatus.SourceSnmp, error, client.Pin.Mismatch, now);
+                    var (rx, tx) = Rates(radio, now, columns);
+                    var (local, remote) = AirMaxSnmp.FromColumns(columns, radio, t, rx, tx);
+                    // status.cgi only for what SNMP lacks, at most once a minute, only with a login.
+                    string? extrasError = null;
+                    if (login && ExtrasDue(radio, now))
+                    {
+                        var client = ClientFor(radio, host, user, password);
+                        try
+                        {
+                            var http = AirOsStatus.Parse(await client.StatusAsync(cancellation), radio, t);
+                            SavePin(radio, client.Pin);
+                            lock (_gate) _extras[radio] = (now, http.Local, http.Remote);
+                        }
+                        catch (Exception ex) when (ex is not OperationCanceledException || !cancellation.IsCancellationRequested)
+                        {
+                            mismatch = client.Pin.Mismatch;
+                            extrasError = "status.cgi: " + (mismatch ? CertificateError : Short(ex.Message));
+                        }
+                    }
+                    var extras = FreshExtras(radio, now);
+                    var merged = (AirMaxSnmp.Fill(local, extras?.Local),
+                        remote is null ? extras?.Remote : AirMaxSnmp.Fill(remote, extras?.Remote));
+                    if (merged.Item2 is { } r2 && r2.Source != AirOsStatus.SourceSnmp) merged.Item2 = r2 with { T = t, Source = AirOsStatus.SourceSnmp };
+                    Keep(radio, (merged.Item1, merged.Item2), t);
+                    var source = extras is null ? AirOsStatus.SourceSnmp : $"{AirOsStatus.SourceSnmp} + status.cgi";
+                    lock (_gate) _status[radio] = new RadioStatus(true, true, source, extrasError, mismatch, now);
                     continue;
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException || !cancellation.IsCancellationRequested)
                 {
-                    error = $"{error}; SNMP: {Short(ex.Message)}";
+                    error = $"SNMP: {Short(ex.Message)}";
                 }
             }
+
+            // No SNMP, or SNMP failed: status.cgi is the whole reading - when a login is set.
+            if (login)
+            {
+                var client = ClientFor(radio, host, user, password);
+                try
+                {
+                    var reading = AirOsStatus.Parse(await client.StatusAsync(cancellation), radio, t);
+                    SavePin(radio, client.Pin);
+                    lock (_gate) _extras[radio] = (now, reading.Local, reading.Remote);
+                    Keep(radio, reading, t);
+                    lock (_gate) _status[radio] = new RadioStatus(true, true, AirOsStatus.SourceHttp, error, false, now);
+                    continue;
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException || !cancellation.IsCancellationRequested)
+                {
+                    mismatch = client.Pin.Mismatch;
+                    var why = mismatch ? CertificateError : Short(ex.Message);
+                    error = error is null ? why : $"{error}; status.cgi: {why}";
+                }
+            }
+            else if (community.Length == 0)
+            {
+                error = "Set the radios' SNMP community, or a read-only login, in Settings.";
+            }
+
             lock (_gate)
             {
                 var lastOk = _status.TryGetValue(radio, out var before) ? before.LastOk : null;
-                _status[radio] = new RadioStatus(true, false, null, error, client.Pin.Mismatch, lastOk);
+                _status[radio] = new RadioStatus(true, false, null, error, mismatch, lastOk);
             }
         }
+    }
+
+    private const string CertificateError =
+        "the radio's certificate changed - refused (turn on \"Trust the radios' certificates again\" if expected)";
+
+    /// <summary>Throughput from the wireless interface's octet counters since the last read.</summary>
+    private (double? Rx, double? Tx) Rates(string radio, DateTimeOffset now, IReadOnlyDictionary<string, long> columns)
+    {
+        long? inNow = columns.TryGetValue(AirMaxSnmp.WirelessInKey, out var i) ? i : null;
+        long? outNow = columns.TryGetValue(AirMaxSnmp.WirelessOutKey, out var o) ? o : null;
+        lock (_gate)
+        {
+            var had = _counters.TryGetValue(radio, out var before);
+            _counters[radio] = (now, inNow, outNow);
+            if (!had) return (null, null);
+            var seconds = (now - before.At).TotalSeconds;
+            return (AirMaxSnmp.RateKbps(before.In, inNow, seconds), AirMaxSnmp.RateKbps(before.Out, outNow, seconds));
+        }
+    }
+
+    private bool ExtrasDue(string radio, DateTimeOffset now)
+    {
+        lock (_gate)
+        {
+            if (_extrasTried.TryGetValue(radio, out var tried) && now - tried < ExtrasEvery) return false;
+            _extrasTried[radio] = now;
+            return true;
+        }
+    }
+
+    private (RadioSample Local, RadioSample? Remote)? FreshExtras(string radio, DateTimeOffset now)
+    {
+        lock (_gate)
+            return _extras.TryGetValue(radio, out var e) && now - e.At <= ExtrasFreshFor ? (e.Local, e.Remote) : null;
+    }
+
+    /// <summary>Every reading goes to the live buffer; one every <see cref="StoreEvery"/> seconds
+    /// per radio goes to the store.</summary>
+    private void Keep(string radio, (RadioSample Local, RadioSample? Remote) reading, long t)
+    {
+        lock (_gate)
+        {
+            foreach (var sample in new[] { reading.Local, reading.Remote })
+            {
+                if (sample is null) continue;
+                if (!_live.TryGetValue((radio, sample.End), out var list)) _live[(radio, sample.End)] = list = new();
+                list.AddLast(sample);
+                while (list.First is { } first && first.Value.T < t - LiveSeconds) list.RemoveFirst();
+            }
+            if (_lastStored.TryGetValue(radio, out var last) && t - last < StoreEvery) return;
+            _lastStored[radio] = t;
+        }
+        Store(reading);
     }
 
     private void Store((RadioSample Local, RadioSample? Remote) reading)

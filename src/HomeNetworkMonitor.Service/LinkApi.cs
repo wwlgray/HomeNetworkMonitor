@@ -9,9 +9,10 @@ namespace HomeNetworkMonitor.Service;
 /// </summary>
 public static class LinkApi
 {
-    /// <summary>The windows the tab offers, and the bucket each is drawn in.</summary>
+    /// <summary>The windows the tab offers, and the bucket each is drawn in. Live is the poller's
+    /// five-minute buffer, every reading, unbucketed (bucket 0).</summary>
     public static readonly (string Name, int Seconds, int Bucket)[] Windows =
-        [("24h", 86400, 600), ("7d", 604800, 3600), ("30d", 2592000, 10800)];
+        [("live", RadioPoller.LiveSeconds, 0), ("1h", 3600, 30), ("24h", 86400, 600), ("7d", 604800, 3600), ("30d", 2592000, 10800)];
 
     /// <summary>An Ethernet port at or below this speed is flagged: the cable or the switch port is
     /// holding the link back.</summary>
@@ -43,9 +44,13 @@ public static class LinkApi
     public static LinkPayload Build(Store store, RadioPoller poller, string window, DateTimeOffset now)
     {
         var (name, seconds, bucket) = Windows.FirstOrDefault(w => string.Equals(w.Name, window, StringComparison.OrdinalIgnoreCase)) is { Name: not null } hit
-            ? hit : Windows[0];
+            ? hit : Windows[2];
         var since = now.ToUnixTimeSeconds() - seconds;
-        var latest = store.LatestRadioSamples();
+        // The newest reading: the live buffer's when it has one (it is seconds old while the link
+        // is watched), else the store's.
+        var stored = store.LatestRadioSamples();
+        var live = poller.LatestLive();
+        var latest = stored.Where(s => !live.Any(l => l.Radio == s.Radio && l.End == s.End && l.T >= s.T)).Concat(live).ToList();
         var radios = new List<RadioView>();
         foreach (var radio in RadioPoller.Radios)
         {
@@ -56,12 +61,15 @@ public static class LinkApi
                 [.. latest.Where(s => s.Radio == radio).OrderBy(s => s.End == "local" ? 0 : 1).Select(View)],
                 new Dictionary<string, IReadOnlyList<PointView>>
                 {
-                    ["local"] = Series(store, radio, "local", since, bucket),
-                    ["remote"] = Series(store, radio, "remote", since, bucket),
+                    ["local"] = bucket == 0 ? LiveSeries(poller, radio, "local", since) : Series(store, radio, "local", since, bucket),
+                    ["remote"] = bucket == 0 ? LiveSeries(poller, radio, "remote", since) : Series(store, radio, "remote", since, bucket),
                 }));
         }
         return new LinkPayload(name, bucket, radios.Count > 0, radios);
     }
+
+    private static IReadOnlyList<PointView> LiveSeries(RadioPoller poller, string radio, string end, long since) =>
+        [.. poller.Live(radio, end, since).Select(s => new PointView(s.T, s.SignalDbm, s.NoiseDbm, s.CapacityKbps, s.RxKbps, s.TxKbps))];
 
     private static IReadOnlyList<PointView> Series(Store store, string radio, string end, long since, int bucket) =>
         [.. store.RadioSeries(radio, end, since, bucket)

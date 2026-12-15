@@ -1,6 +1,8 @@
-/* The link tab: the two radios, each end side by side, and charts for 24 hours, 7 days and 30
-   days. Reads ${api}/api/link; when the host has no radios (or no such endpoint) the tab stays
-   hidden. No address of any kind is in the payload - a radio is "Radio A" or "Radio B". Colours
+/* The link tab: the two radios, each end side by side, and charts for Live (the last five
+   minutes, every reading), 1 hour, 24 hours, 7 days and 30 days. Reads ${api}/api/link; while the
+   tab is open it says so (viewing=1) and asks again every second on Live (HNM.linkLiveMs - the
+   website asks every two), every five seconds otherwise; closed, every twenty. When the host has
+   no radios (or no such endpoint) the tab stays hidden. No address of any kind is in the payload - a radio is "Radio A" or "Radio B". Colours
    are theme variables, like the rest of the dashboard. */
 (() => {
   const HNM = window.HNM || {};
@@ -12,9 +14,17 @@
   const dur = s => { if (s == null) return "—"; const d = Math.floor(s / 86400), h = Math.floor(s % 86400 / 3600); return d ? `${d}d ${h}h` : `${h}h ${Math.floor(s % 3600 / 60)}m`; };
   const L = { window: "24h", data: null, visible: false };
 
+  const LIVE_MS = HNM.linkLiveMs || 1000;
+  let timer = null;
+  function schedule() {
+    clearTimeout(timer);
+    timer = setTimeout(load, !L.visible ? 20000 : L.window === "live" ? LIVE_MS : 5000);
+  }
+
   async function load() {
+    schedule();
     try {
-      const r = await fetch(`${API}/api/link?window=${L.window}`, { cache: "no-store" });
+      const r = await fetch(`${API}/api/link?window=${L.window}${L.visible ? "&viewing=1" : ""}`, { cache: "no-store" });
       if (!r.ok) { $("#tab-link").hidden = true; return; }
       L.data = await r.json();
       $("#tab-link").hidden = !L.data.configured;
@@ -101,9 +111,13 @@
     L.window = b.dataset.w;
     load();
   }));
-  window.addEventListener("hnm-tab", e => { L.visible = e.detail === "link"; if (L.visible) render(); });
+  window.addEventListener("hnm-tab", e => {
+    const was = L.visible;
+    L.visible = e.detail === "link";
+    if (L.visible) render();
+    if (L.visible !== was) load(); // opening asks at once (and says so); closing slows down
+  });
   window.addEventListener("hnm-theme", () => { if (L.visible) render(); });
   window.addEventListener("resize", () => { if (L.visible) render(); });
   load();
-  setInterval(load, 20000);
 })();

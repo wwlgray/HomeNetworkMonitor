@@ -181,6 +181,60 @@ public class AirOsTests
     }
 
     [Fact]
+    public void Snmp_gives_throughput_port_speed_and_uptime_and_the_far_end_mirrors_the_traffic()
+    {
+        var first = new Dictionary<string, long>
+        {
+            [AirMaxSnmp.WlSignal] = -60, [AirMaxSnmp.StaSignal] = -57,
+            [AirMaxSnmp.EthernetSpeedKey] = 1000, [AirMaxSnmp.UptimeKey] = 36_000_000, // 100 hours in ticks
+        };
+        var (local, remote) = AirMaxSnmp.FromColumns(first, "a", 5, rxKbps: 8000, txKbps: 800);
+        Assert.Equal(8000, local.RxKbps);
+        Assert.Equal(800, local.TxKbps);
+        Assert.Equal(1000, local.EthMbps);
+        Assert.Equal(360_000, local.UptimeS);
+        // Point to point: what this end sends, the far end receives.
+        Assert.Equal(800, remote!.RxKbps);
+        Assert.Equal(8000, remote.TxKbps);
+        Assert.Null(remote.EthMbps); // the far end's own port: not in this radio's SNMP
+    }
+
+    [Fact]
+    public void A_rate_needs_two_readings_time_between_and_a_counter_that_went_up()
+    {
+        Assert.Equal(8.0, AirMaxSnmp.RateKbps(1_000, 6_000, 5));   // 5000 bytes in 5 s = 8 kbps
+        Assert.Null(AirMaxSnmp.RateKbps(null, 6_000, 5));          // first reading
+        Assert.Null(AirMaxSnmp.RateKbps(6_000, 1_000, 5));         // the radio restarted
+        Assert.Null(AirMaxSnmp.RateKbps(1_000, 6_000, 0));         // no time passed
+    }
+
+    [Fact]
+    public void The_wireless_interface_and_the_wired_port_are_found_by_name()
+    {
+        Assert.Equal((5u, 2u), AirMaxSnmp.PickInterfaces([(1, "lo"), (2, "eth0"), (3, "br0"), (5, "ath0")]));
+        Assert.Equal((7u, 4u), AirMaxSnmp.PickInterfaces([(4, "eth1"), (7, "wlan0")]));
+        Assert.Equal(((uint?)null, (uint?)null), AirMaxSnmp.PickInterfaces([(1, "lo")]));
+    }
+
+    [Fact]
+    public void Status_cgi_fills_only_what_snmp_left_empty()
+    {
+        var snmp = new RadioSample(10, "a", "local", AirOsStatus.SourceSnmp, -60, -90, 92, null, 8000, 800,
+            "866700", "780000", 5500, 80, 150, 360000, 1000);
+        var http = new RadioSample(5, "a", "local", AirOsStatus.SourceHttp, -70, -95, 88, 540540, 9, 9,
+            "MCS 9 x2", "MCS 8 x2", 5600, 40, 200, 1, 100);
+        var merged = AirMaxSnmp.Fill(snmp, http);
+        Assert.Equal(540540, merged.CapacityKbps);   // SNMP had none
+        Assert.Equal(88, merged.LinkScore);          // status.cgi's per-direction score is the better figure
+        Assert.Equal(-60, merged.SignalDbm);         // SNMP's own figures win
+        Assert.Equal(8000, merged.RxKbps);
+        Assert.Equal(1000, merged.EthMbps);
+        Assert.Equal(10, merged.T);
+        Assert.Equal(AirOsStatus.SourceSnmp, merged.Source);
+        Assert.Same(snmp, AirMaxSnmp.Fill(snmp, null));
+    }
+
+    [Fact]
     public void The_snmp_oids_are_the_airmax_mibs()
     {
         // From UBNT-AirMAX-MIB: ubntWlStatSignal .1.4.5.1.5, ubntWlStatNoiseFloor .1.4.5.1.8,
