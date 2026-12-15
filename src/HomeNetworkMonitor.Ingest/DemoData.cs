@@ -418,9 +418,12 @@ public sealed class DemoData : IDisposable
         Core.RadioEndInfo End(bool local) => new()
         {
             Model = "Demo PTP 5AC", Firmware = local ? "v8.7.18" : "WA.ar934x.v8.7.18",
-            NetworkMode = local ? "bridge" : null, WirelessMode = local ? "ap-ptp" : "sta-ptp",
-            TxPowerDbm = local ? 14 : null, CinrDb = local ? 31 : 30,
-            CpuPercent = local ? Math.Round(8 + 6 * busy, 1) : null,
+            NetworkMode = "bridge", WirelessMode = local ? "ap-ptp" : "sta-ptp",
+            TxPowerDbm = local ? 14 : 13, CinrDb = local ? 31 : 30,
+            CpuPercent = Math.Round((local ? 8 : 3) + 6 * busy, 1), MemoryPercent = local ? 74 : 64,
+            Security = local ? "WPA2" : null, LatencyMs = local ? 1 : null,
+            ChainDbm = local ? [-61, -63] : [-60, -62], ExpectedRxRate = local ? "MCS 9" : null,
+            CableSnrDb = 30,
             TxBytes = 5_000_000_000L + t % 1_000_000 * 1000, RxBytes = 200_000_000_000L + t % 1_000_000 * 40_000,
             CableLengthM = local ? 18 : 14,
             Mac = $"02:00:5E:10:0{n}:{(local ? "A2" : "B2")}",

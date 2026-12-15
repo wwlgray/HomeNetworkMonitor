@@ -359,8 +359,10 @@ public sealed class DemoNetwork
             RadioEndInfo End(bool local) => new()
             {
                 Model = "Demo PTP 5AC", Firmware = local ? "v8.7.18" : "WA.ar934x.v8.7.18",
-                NetworkMode = local ? "bridge" : null, WirelessMode = local ? "ap-ptp" : "sta-ptp",
-                TxPowerDbm = local ? 14 : null, CinrDb = local ? 32 : 30, CpuPercent = local ? Math.Round(9 + 8 * busy, 1) : null,
+                NetworkMode = "bridge", WirelessMode = local ? "ap-ptp" : "sta-ptp",
+                TxPowerDbm = local ? 14 : 13, CinrDb = local ? 32 : 30, CpuPercent = Math.Round((local ? 9 : 3) + 8 * busy, 1),
+                MemoryPercent = local ? 72 : 63, Security = local ? "WPA2" : null, LatencyMs = local ? 1 : null,
+                ChainDbm = local ? [-57, -59] : [-58, -60], ExpectedRxRate = local ? "MCS 9" : null, CableSnrDb = 30,
                 TxBytes = 28_000_000_000L + t % 86400 * 9_000, RxBytes = 66_000_000_000L + t % 86400 * 40_000,
                 CableLengthM = local ? 41 : 12,
             };

@@ -58,26 +58,39 @@ public class PtpLinkTests : IDisposable
         Assert.Equal(local.TxBytes, remote.RxBytes);
         Assert.Equal(14, remote.CableLengthM);
         Assert.Equal("02:00:5E:10:00:B2", remote.Mac);
-        // Fields airOS does not report for the far end stay empty rather than invented.
-        Assert.Null(remote.CpuPercent);
-        Assert.Null(remote.TxPowerDbm);
-        Assert.Null(remote.NetworkMode);
+        // The fields the real captures carry (python-airos fixtures and a live Loco5AC):
+        // chain dBm = chainrssi + (signal - rssi), the radio page's own offset (-96 here).
+        Assert.Equal([-61.0, -64.0], local.ChainDbm!);
+        Assert.Equal([-63.0, -59.0], remote.ChainDbm!);
+        Assert.Equal(74.6, local.MemoryPercent);   // (total - free) / total
+        Assert.Equal(64.5, remote.MemoryPercent);
+        Assert.Equal("WPA2", local.Security);
+        Assert.Equal("MCS 9", local.ExpectedRxRate);  // the access point receives the uplink
+        Assert.Null(remote.ExpectedRxRate);           // dl_rate_expect did not match the radio's page
+        Assert.Equal(2, local.LatencyMs);
+        Assert.Equal(29, local.CableSnrDb);          // the weakest pair
+        Assert.Equal(29, remote.CableSnrDb);
+        Assert.Equal(12, remote.TxPowerDbm);
+        Assert.Equal(2.5, remote.CpuPercent);
+        Assert.Equal("bridge", remote.NetworkMode);
     }
 
     [Fact]
-    public void A_short_loco5ac_link_reports_distance_1_which_is_not_a_measurement()
+    public void A_short_loco5ac_link_reports_distance_1_which_is_kept_and_shown_as_under_the_radios_floor()
     {
         // The shape real Loco5AC captures have on a short link (and what the live radios sent):
         // wireless.distance 0, sta.distance 1, sta.remote.distance 1. Shown as "1 m · 3 ft" it was
-        // wrong; it is "not measured" now.
+        // wrong. The radio's page shows it as 0.3 km, its floor.
         var (local, remote) = AirOsStatus.Parse(Fixture(n =>
         {
             n["wireless"]!["distance"] = 0;
             n["wireless"]!["sta"]![0]!["distance"] = 1;
             n["wireless"]!["sta"]![0]!["remote"]!["distance"] = 1;
         }), "a", 1_000);
-        Assert.Null(local.DistanceM);
-        Assert.Null(remote!.DistanceM);
+        // Kept as reported: the radio's own page floors anything under 300 m to "0.3 km", and the
+        // dashboard says "under 0.3 km".
+        Assert.Equal(1, local.DistanceM);
+        Assert.Equal(1, remote!.DistanceM);
     }
 
     [Theory]
@@ -94,7 +107,7 @@ public class PtpLinkTests : IDisposable
         }), "a", 1_000);
         Assert.Equal(metres, local.DistanceM);
         Assert.Equal(metres, remote!.DistanceM);
-        Assert.Null(AirOsStatus.Metres(1));
+        Assert.Equal(1, AirOsStatus.Metres(1));
         Assert.Null(AirOsStatus.Metres(0));
         Assert.Null(AirOsStatus.Metres(null));
     }

@@ -1,44 +1,188 @@
 {
-  "derived": { "access_point": true, "fw_major": 8, "mode": "point_to_point", "ptp": true, "role": "access_point", "sku": "Loco5AC" },
+  "derived": {
+    "access_point": true,
+    "fw_major": 8,
+    "mode": "point_to_point",
+    "ptp": true,
+    "role": "access_point",
+    "sku": "Loco5AC"
+  },
   "host": {
-    "hostname": "radio-a", "devmodel": "NanoStation 5AC loco", "fwversion": "v8.7.18",
-    "uptime": 264888, "cpuload": 10.1, "netrole": "bridge", "temperature": 0
+    "hostname": "radio-a",
+    "devmodel": "NanoStation 5AC loco",
+    "fwversion": "v8.7.18",
+    "uptime": 264888,
+    "cpuload": 10.1,
+    "netrole": "bridge",
+    "temperature": 0,
+    "totalram": 63447040,
+    "freeram": 16146432
   },
   "interfaces": [
-    { "ifname": "eth0", "hwaddr": "02:00:5E:10:00:A1", "enabled": true, "mtu": 1500,
-      "status": { "plugged": true, "speed": 100, "duplex": true, "ipaddr": "192.0.2.21", "cable_len": 18,
-                  "rx_bytes": 3984971949, "tx_bytes": 209900085624 } },
-    { "ifname": "ath0", "hwaddr": "02:00:5E:10:00:A2", "enabled": true, "mtu": 1500,
-      "status": { "plugged": false, "speed": 0, "duplex": false, "ipaddr": "0.0.0.0" } },
-    { "ifname": "br0", "hwaddr": "02:00:5E:10:00:A1", "enabled": true, "mtu": 1500,
-      "status": { "plugged": true, "speed": 0, "duplex": false, "ipaddr": "192.0.2.21" } }
+    {
+      "ifname": "eth0",
+      "hwaddr": "02:00:5E:10:00:A1",
+      "enabled": true,
+      "mtu": 1500,
+      "status": {
+        "plugged": true,
+        "speed": 100,
+        "duplex": true,
+        "ipaddr": "192.0.2.21",
+        "cable_len": 18,
+        "rx_bytes": 3984971949,
+        "tx_bytes": 209900085624,
+        "snr": [
+          29,
+          29,
+          30,
+          30
+        ]
+      }
+    },
+    {
+      "ifname": "ath0",
+      "hwaddr": "02:00:5E:10:00:A2",
+      "enabled": true,
+      "mtu": 1500,
+      "status": {
+        "plugged": false,
+        "speed": 0,
+        "duplex": false,
+        "ipaddr": "0.0.0.0"
+      }
+    },
+    {
+      "ifname": "br0",
+      "hwaddr": "02:00:5E:10:00:A1",
+      "enabled": true,
+      "mtu": 1500,
+      "status": {
+        "plugged": true,
+        "speed": 0,
+        "duplex": false,
+        "ipaddr": "192.0.2.21"
+      }
+    }
   ],
   "wireless": {
-    "mode": "ap-ptp", "essid": "DemoLink", "ieeemode": "11ACVHT80", "band": 2,
-    "frequency": 5500, "center1_freq": 5530, "chanbw": 80, "distance": 150,
-    "noisef": -89, "txpower": -3, "antenna_gain": 13,
-    "tx_idx": 9, "rx_idx": 8, "tx_nss": 2, "rx_nss": 2,
-    "throughput": { "rx": 9907, "tx": 222 },
-    "polling": { "cb_capacity": 593970, "dl_capacity": 647400, "ul_capacity": 540540, "use": 48, "tx_use": 6, "rx_use": 42 },
-    "service": { "link": 266003, "time": 267181 },
+    "mode": "ap-ptp",
+    "essid": "DemoLink",
+    "ieeemode": "11ACVHT80",
+    "band": 2,
+    "frequency": 5500,
+    "center1_freq": 5530,
+    "chanbw": 80,
+    "distance": 150,
+    "noisef": -89,
+    "txpower": -3,
+    "antenna_gain": 13,
+    "tx_idx": 9,
+    "rx_idx": 8,
+    "tx_nss": 2,
+    "rx_nss": 2,
+    "throughput": {
+      "rx": 9907,
+      "tx": 222
+    },
+    "polling": {
+      "cb_capacity": 593970,
+      "dl_capacity": 647400,
+      "ul_capacity": 540540,
+      "use": 48,
+      "tx_use": 6,
+      "rx_use": 42
+    },
+    "service": {
+      "link": 266003,
+      "time": 267181
+    },
     "sta": [
       {
-        "mac": "02:00:5E:10:00:B2", "lastip": "192.0.2.22",
-        "signal": -59, "rssi": 37, "noisefloor": -89, "distance": 150,
-        "tx_idx": 9, "rx_idx": 8, "tx_nss": 2, "rx_nss": 2,
-        "dl_linkscore": 100, "ul_linkscore": 86, "dl_avg_linkscore": 100, "ul_avg_linkscore": 88,
+        "mac": "02:00:5E:10:00:B2",
+        "lastip": "192.0.2.22",
+        "signal": -59,
+        "rssi": 37,
+        "noisefloor": -89,
+        "distance": 150,
+        "tx_idx": 9,
+        "rx_idx": 8,
+        "tx_nss": 2,
+        "rx_nss": 2,
+        "dl_linkscore": 100,
+        "ul_linkscore": 86,
+        "dl_avg_linkscore": 100,
+        "ul_avg_linkscore": 88,
         "uptime": 170281,
-        "airmax": { "cb_capacity": 593970, "dl_capacity": 647400, "ul_capacity": 540540,
-                    "rx": { "cinr": 31, "usage": 42 }, "tx": { "cinr": 31, "usage": 6 } },
-        "stats": { "rx_bytes": 206938324814, "tx_bytes": 5265602739 },
+        "airmax": {
+          "cb_capacity": 593970,
+          "dl_capacity": 647400,
+          "ul_capacity": 540540,
+          "rx": {
+            "cinr": 31,
+            "usage": 42
+          },
+          "tx": {
+            "cinr": 31,
+            "usage": 6
+          }
+        },
+        "stats": {
+          "rx_bytes": 206938324814,
+          "tx_bytes": 5265602739
+        },
         "remote": {
-          "hostname": "radio-b", "mode": "sta-ptp", "platform": "NanoStation 5AC loco", "version": "WA.ar934x.v8.7.18",
-          "signal": -58, "rssi": 38, "noisefloor": -90, "distance": 150,
-          "rx_throughput": 251, "tx_throughput": 16023, "uptime": 265320,
-          "ipaddr": [ "192.0.2.22" ],
-          "ethlist": [ { "ifname": "eth0", "enabled": true, "plugged": true, "duplex": true, "speed": 1000, "cable_len": 14 } ]
-        }
+          "hostname": "radio-b",
+          "mode": "sta-ptp",
+          "platform": "NanoStation 5AC loco",
+          "version": "WA.ar934x.v8.7.18",
+          "signal": -58,
+          "rssi": 38,
+          "noisefloor": -90,
+          "distance": 150,
+          "rx_throughput": 251,
+          "tx_throughput": 16023,
+          "uptime": 265320,
+          "ipaddr": [
+            "192.0.2.22"
+          ],
+          "ethlist": [
+            {
+              "ifname": "eth0",
+              "enabled": true,
+              "plugged": true,
+              "duplex": true,
+              "speed": 1000,
+              "cable_len": 14,
+              "snr": [
+                30,
+                30,
+                29,
+                30
+              ]
+            }
+          ],
+          "chainrssi": [
+            33,
+            37,
+            0
+          ],
+          "tx_power": 12,
+          "cpuload": 2.5,
+          "netrole": "bridge",
+          "totalram": 63447040,
+          "freeram": 22544384
+        },
+        "chainrssi": [
+          35,
+          32,
+          0
+        ],
+        "tx_latency": 2,
+        "dl_rate_expect": 4,
+        "ul_rate_expect": 9
       }
-    ]
+    ],
+    "security": "WPA2"
   }
 }

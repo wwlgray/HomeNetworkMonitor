@@ -88,6 +88,9 @@ public static class AirOsStatus
         var airmax = Get(sta, "airmax");
         var stats = Get(sta, "stats");
         long? sent = Long(stats, "tx_bytes"), received = Long(stats, "rx_bytes");
+        // What each end receives, named from the access point's side: dl is AP -> station.
+        var isAp = (Str(wireless, "mode") ?? "").StartsWith("ap", StringComparison.OrdinalIgnoreCase);
+        var localRx = isAp ? "ul" : "dl";
         return new RadioInfo
         {
             Radio = radio, T = t,
@@ -98,20 +101,67 @@ public static class AirOsStatus
                 Model = Str(host, "devmodel"), Firmware = Str(host, "fwversion"), NetworkMode = Str(host, "netrole"),
                 WirelessMode = Str(wireless, "mode"), TxPowerDbm = Num(wireless, "txpower"),
                 CinrDb = Num(Get(airmax, "rx"), "cinr"), CpuPercent = Num(host, "cpuload"),
+                MemoryPercent = Memory(host),
+                Security = Str(wireless, "security"),
+                ChainDbm = Chains(sta),
+                ExpectedRxRate = Int(sta, $"{localRx}_rate_expect") is { } localExpect ? $"MCS {localExpect}" : null,
+                LatencyMs = Num(sta, "tx_latency"),
                 TxBytes = sent, RxBytes = received,
                 CableLengthM = CableLength(Get(root, "interfaces")),
+                CableSnrDb = CableSnr(Get(root, "interfaces")),
                 Mac = Interface(Get(root, "interfaces"), "ath") is { } ath ? Str(ath, "hwaddr") : null,
             },
             Remote = remote.ValueKind != JsonValueKind.Object ? null : new RadioEndInfo
             {
                 Model = Str(remote, "platform"), Firmware = Str(remote, "version"), WirelessMode = Str(remote, "mode"),
+                NetworkMode = Str(remote, "netrole"), TxPowerDbm = Num(remote, "tx_power"),
+                CpuPercent = Num(remote, "cpuload"), MemoryPercent = Memory(remote),
                 CinrDb = Num(Get(airmax, "tx"), "cinr"),
+                ChainDbm = Chains(remote),
+                // No expected rate for the far end: the downlink figure (dl_rate_expect) did not match what
+                // the radio's own page shows for it on a live link (4 against 8x), so it is left out.
                 // The far end sends what this end receives.
                 TxBytes = received, RxBytes = sent,
                 CableLengthM = CableLength(Get(remote, "ethlist")),
+                CableSnrDb = CableSnr(Get(remote, "ethlist")),
                 Mac = Str(sta, "mac"),
             },
         };
+    }
+
+    /// <summary>Memory in use, percent: (total - free) / total, as the radio's page shows it.</summary>
+    private static double? Memory(JsonElement e) =>
+        Num(e, "totalram") is { } total and > 0 && Num(e, "freeram") is { } free
+            ? Math.Round((total - free) / total * 100, 1) : null;
+
+    /// <summary>Each receive chain's signal in dBm. airOS gives chainrssi per chain and rssi/signal
+    /// for the sum; the radio's page turns an RSSI into dBm by the same offset (signal - rssi), so
+    /// the chains do too. Chains reading 0 are not fitted (a third, unused chain).</summary>
+    private static IReadOnlyList<double>? Chains(JsonElement end)
+    {
+        if (Get(end, "chainrssi") is not { ValueKind: JsonValueKind.Array } chains) return null;
+        if (Num(end, "signal") is not { } signal || Num(end, "rssi") is not { } rssi) return null;
+        var list = chains.EnumerateArray().Where(c => c.ValueKind == JsonValueKind.Number && c.GetDouble() > 0)
+            .Select(c => c.GetDouble() + (signal - rssi)).ToList();
+        return list.Count > 0 ? list : null;
+    }
+
+    /// <summary>The plugged-in Ethernet port's weakest pair SNR, dB.</summary>
+    private static double? CableSnr(JsonElement interfaces)
+    {
+        if (interfaces.ValueKind != JsonValueKind.Array) return null;
+        foreach (var i in interfaces.EnumerateArray())
+        {
+            if (!(Str(i, "ifname") ?? "").StartsWith("eth", StringComparison.Ordinal)) continue;
+            var status = Get(i, "status").ValueKind == JsonValueKind.Object ? Get(i, "status") : i;
+            if (Bool(status, "plugged") == false) continue;
+            if (Get(status, "snr") is { ValueKind: JsonValueKind.Array } snr)
+            {
+                var pairs = snr.EnumerateArray().Where(p => p.ValueKind == JsonValueKind.Number && p.GetDouble() > 0).Select(p => p.GetDouble()).ToList();
+                if (pairs.Count > 0) return pairs.Min();
+            }
+        }
+        return null;
     }
 
     private static JsonElement? Interface(JsonElement interfaces, string prefix)
@@ -153,8 +203,10 @@ public static class AirOsStatus
 
     /// <summary>airOS's link distance, in metres (python-airos documents it so; real longer links
     /// read 750, 1200, 3450). A Loco5AC on a short link reports 1 in sta.distance and 0 in
-    /// wireless.distance - not a measurement - so 1 or less is "not measured", never "1 m".</summary>
-    public static int? Metres(int? reported) => reported is > 1 ? reported : null;
+    /// wireless.distance: under the radio's own floor. The radio's page shows anything under 300 m
+    /// as 300 m ("0.2 miles (0.3 km)", MIN_DISTANCE = 300 in its script), so the value is kept and
+    /// the dashboard says "under 0.3 km". 0 or nothing is "not measured".</summary>
+    public static int? Metres(int? reported) => reported is > 0 ? reported : null;
 
     private static string? Mcs(int? index, int? streams) =>
         index is null ? null : streams is > 0 ? $"MCS {index} x{streams}" : $"MCS {index}";

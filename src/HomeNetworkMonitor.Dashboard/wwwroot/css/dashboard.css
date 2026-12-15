@@ -300,6 +300,12 @@ body.map-full-open{overflow:hidden}
 .rs-cell span{font:600 10px var(--mono);color:var(--muted)}
 .rs-cell.on i{background:var(--accent);border-color:var(--accent)}
 .rs-cell.on span{color:var(--txt)}
+.rs-cell.exp i{outline:2px dashed var(--good);outline-offset:1px}
+.ptp-exp{font:700 14px var(--mono);color:var(--good)}
+.chain-bars{display:flex;flex-direction:column;gap:4px}
+.chain-row{display:grid;grid-template-columns:14px 1fr 34px;align-items:center;gap:6px}
+.chain-n{font:600 10px var(--mono);color:var(--muted);text-align:center}
+.chain-row b{font:600 11px var(--mono);text-align:right}
 .rs-1x i{border-bottom:3px solid var(--bad)} .rs-2x i{border-bottom:3px solid var(--warn)}
 .rs-4x i{border-bottom:3px solid var(--good)} .rs-6x i{border-bottom:3px solid var(--accent2)} .rs-8x i{border-bottom:3px solid var(--accent)}
 .ptp-switch{display:flex;gap:0;align-self:center;border:1px solid var(--accent);border-radius:6px;overflow:hidden}

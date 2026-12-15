@@ -86,7 +86,10 @@
   // before this fix hold it), which is not a measurement. Shown as km/miles from a kilometre up,
   // like the radio's own page, else metres/feet.
   function distance(m) {
-    if (m == null || m <= 1) return null;
+    if (m == null || m <= 0) return null;
+    // The radio's own page floors anything under 300 m to "0.2 miles (0.3 km)" (its MIN_DISTANCE);
+    // a short link reports 1 m. Said as it is: under 0.3 km.
+    if (m < 300) return "under 0.3 km · 984 ft";
     return m >= 1000 ? `${(m / 1000).toFixed(1)} km · ${(m / 1609.344).toFixed(1)} mi` : `${m} m · ${Math.round(m * 3.28084)} ft`;
   }
   // "WA.ar934x.v8.7.28.48851.261207.0751" (the far end's full build) shows as "v8.7.28", like the
@@ -103,27 +106,34 @@
     const dist = distance(local && local.distance_m);
     return `<div class="ptp-link">
       ${info && info.ssid ? `<div class="ptp-ssid"><span>SSID</span> ${esc(info.ssid)}</div>` : ""}
-      <div class="ptp-arrow"><i class="tip l"></i><i class="tip r"></i><span class="ptp-dist"${dist ? "" : ` title="The radios report no distance for this link (a short Loco link reports 1 m, which is not a measurement)."`}>${dist ? esc(dist) : "distance not measured"}</span></div>
+      <div class="ptp-arrow"><i class="tip l"></i><i class="tip r"></i><span class="ptp-dist"${dist ? (local.distance_m < 300 ? ` title="The radio reports ${local.distance_m} m; its own page shows anything under 300 m as 0.3 km."` : "") : ` title="The radios report no distance for this link."`}>${dist ? esc(dist) : "distance not measured"}</span></div>
       <div class="ptp-meters">${meter("Link potential", local && local.link_score)}${meter("Airtime", info && info.airtime_percent)}</div>
     </div>`;
   }
 
-  function rateScale(e) {
-    const now = mcs(e && e.rx_rate);
-    const cells = SCALE.map(([step]) => `<div class="rs-cell rs-${step}${now && now.step === step ? " on" : ""}"><i></i><span>${step}</span></div>`).join("");
-    return `<div class="ptp-block"><div class="ptp-h">RX data rate ${now ? `<b>${now.step}</b> <span class="ptp-dim">(${QAM[now.step]}${now.streams > 1 ? " MIMO" : ""} · ${esc(e.rx_rate)})</span>` : `<span class="ptp-dim">not reported</span>`}</div>
+  function rateScale(e, i) {
+    const now = mcs(e && e.rx_rate), expect = mcs(i && i.expected_rx_rate);
+    const cells = SCALE.map(([step]) => `<div class="rs-cell rs-${step}${now && now.step === step ? " on" : ""}${expect && expect.step === step ? " exp" : ""}"><i></i><span>${step}</span></div>`).join("");
+    return `<div class="ptp-block"><div class="ptp-h">RX data rate ${now ? `<b>${now.step}</b> <span class="ptp-dim">(${QAM[now.step]}${now.streams > 1 ? " MIMO" : ""} · ${esc(e.rx_rate)})</span>` : `<span class="ptp-dim">not reported</span>`}
+      ${expect ? `<span class="ptp-right" title="The rate the radio expects for this end (${esc(i.expected_rx_rate)})">Expected rate <b class="ptp-exp">${expect.step}</b></span>` : ""}</div>
       <div class="rate-scale">${cells}</div></div>`;
   }
 
-  function signalBlock(e) {
+  function signalBlock(e, i) {
     if (!e || e.signal_dbm == null) return `<div class="ptp-block"><div class="ptp-h">Signal <span class="ptp-dim">not reported</span></div></div>`;
-    // The bar runs from -95 dBm (nothing) to -35 dBm (very strong).
-    const fill = Math.max(2, Math.min(100, (e.signal_dbm + 95) / 60 * 100));
+    // The bars run from -95 dBm (nothing) to -35 dBm (very strong).
+    const fill = v => Math.max(2, Math.min(100, (v + 95) / 60 * 100)).toFixed(1);
     const cls = e.margin_db == null ? "" : e.margin_db >= 25 ? "good" : e.margin_db >= 15 ? "warn" : "bad";
-    return `<div class="ptp-block"><div class="ptp-h">Signal <b>${Math.round(e.signal_dbm)}</b> dBm
+    const chains = i && i.chain_dbm && i.chain_dbm.length ? i.chain_dbm : null;
+    // One bar per receive chain (0, 1), as on the radio's own page; one bar for the whole signal
+    // when the radio gives no chains.
+    const bars = chains
+      ? `<div class="chain-bars">${chains.map((v, n) => `<div class="chain-row"><span class="chain-n">${n}</span><div class="sig-bar ${cls}"><i style="width:${fill(v)}%"></i></div><b>${Math.round(v)}</b></div>`).join("")}</div>`
+      : `<div class="sig-bar ${cls}"><i style="width:${fill(e.signal_dbm)}%"></i></div>`;
+    return `<div class="ptp-block"><div class="ptp-h">Signal <b>${Math.round(e.signal_dbm)}</b>${chains && chains.length > 1 ? ` <span class="ptp-dim">(${chains.map(v => Math.round(v)).join(" / ")})</span>` : ""} dBm
         ${e.margin_db != null ? `<span class="ptp-dim">· ${Math.round(e.margin_db)} dB above the noise</span>` : ""}
         <span class="ptp-right">Noise floor ${e.noise_dbm == null ? "—" : `${Math.round(e.noise_dbm)} dBm`}</span></div>
-      <div class="sig-bar ${cls}"><i style="width:${fill.toFixed(1)}%"></i></div></div>`;
+      ${bars}</div>`;
   }
 
   function details(e, i, end) {
@@ -134,6 +144,9 @@
     add("Network mode", i && esc(cap(i.network_mode)));
     add("Uptime", e && e.uptime_s != null ? dur(e.uptime_s) : null);
     add("CPU", i && i.cpu_percent != null ? `${Math.round(i.cpu_percent)}%` : null);
+    add("Memory", i && i.memory_percent != null ? `${Math.round(i.memory_percent)}%` : null);
+    add("Security", i && esc(i.security));
+    add("Latency", i && i.latency_ms != null ? `${Math.round(i.latency_ms)} ms` : null);
     add("Wireless mode", i && esc(MODES[i.wireless_mode] || i.wireless_mode));
     add("Distance", e ? distance(e.distance_m) : null);
     add("TX / RX bytes", i && (i.tx_bytes != null || i.rx_bytes != null) ? `${bytes(i.tx_bytes) || "—"} / ${bytes(i.rx_bytes) || "—"}` : null);
@@ -144,6 +157,7 @@
     add("Sending", e && e.tx_kbps != null ? kbps(e.tx_kbps) : null);
     add("LAN speed", e && e.eth_mbps ? `${e.eth_mbps} Mbps` : null, e && e.eth_slow ? "bad" : "");
     add("Cable length", i && i.cable_m != null ? `${i.cable_m} m` : null);
+    add("Cable SNR", i && i.cable_snr_db != null ? `+${Math.round(i.cable_snr_db)} dB` : null);
     return `<div class="ptp-details">${rows.join("") || `<div class="empty">No details from this end yet.</div>`}</div>
       ${e && e.eth_slow ? `<div class="link-flag">LAN at ${e.eth_mbps} Mbps: the cable or the switch port is holding this end back.</div>` : ""}`;
   }
@@ -155,8 +169,8 @@
       <div class="ptp-col-h">${end === "local" ? "Local device" : "Remote device"}</div>
       <div class="ptp-block"><div class="ptp-h">Frequency ${e && e.frequency_mhz ? `<b>${e.frequency_mhz}</b> MHz` : `<span class="ptp-dim">not reported</span>`}
         ${e && e.channel_mhz ? `<span class="ptp-right">${e.channel_mhz} MHz wide</span>` : ""}</div></div>
-      ${signalBlock(e)}
-      ${rateScale(e)}
+      ${signalBlock(e, i)}
+      ${rateScale(e, i)}
       <div class="ptp-block">
         <div class="ptp-switch" role="tablist">
           <button type="button" class="${kind === "rate" ? "on" : ""}" data-kind="rate" data-radio="${esc(r.id)}" data-end="${end}">Capacity / throughput</button>

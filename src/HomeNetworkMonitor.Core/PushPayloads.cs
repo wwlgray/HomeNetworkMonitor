@@ -549,6 +549,15 @@ public sealed record RadioEndInfo
     [JsonPropertyName("tx_bytes")] public long? TxBytes { get; init; }
     [JsonPropertyName("rx_bytes")] public long? RxBytes { get; init; }
     [JsonPropertyName("cable_m")] public int? CableLengthM { get; init; }
+    /// <summary>The weakest Ethernet pair's signal-to-noise, dB, as the radio measures the cable.</summary>
+    [JsonPropertyName("cable_snr_db")] public double? CableSnrDb { get; init; }
+    /// <summary>Signal per receive chain, dBm (chain 0, chain 1), as on the radio's own page.</summary>
+    [JsonPropertyName("chain_dbm")] public IReadOnlyList<double>? ChainDbm { get; init; }
+    [JsonPropertyName("memory_percent")] public double? MemoryPercent { get; init; }
+    [JsonPropertyName("security")] public string? Security { get; init; }
+    /// <summary>The receive rate the radio expects for this end, as an MCS index ("MCS 9").</summary>
+    [JsonPropertyName("expected_rx_rate")] public string? ExpectedRxRate { get; init; }
+    [JsonPropertyName("latency_ms")] public double? LatencyMs { get; init; }
     /// <summary>The wireless MAC. Home only, behind the reveal eye; never pushed.</summary>
     [JsonPropertyName("mac")] public string? Mac { get; init; }
 }
