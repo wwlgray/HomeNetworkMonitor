@@ -116,11 +116,28 @@ main{max-width:1240px;margin:0 auto;padding:18px 22px 60px;display:flex;flex-dir
 .map-panel{width:calc(100vw - 48px);margin-left:calc(50% - 50vw + 24px)}
 .map-panel .map-wrap{position:relative;height:clamp(380px,58vh,680px);border-radius:10px;overflow:hidden;background:var(--map-bg);cursor:grab}
 #worldmap{width:100%;height:100%;display:block}
-/* The globe, on a desktop: about half the page wide, centred (map.js sizes it to half the width;
-   the box grows to hold it with its glow). Phones keep the full-width box below. */
+/* On a desktop the whole Activity map panel - the canvas and its Flat/Globe/zoom buttons - is about
+   half the page wide and centred, and the globe fills it (map.js sizes the globe to the box). The
+   flat map gets the same box. Narrower screens keep the window-wide map above; phones, below. */
 @media (min-width:900px){
-  .map-panel .map-wrap.globe{height:calc((100vw - 48px) * .6)}
+  /* Centred on the window, not the content column (which stops at 1240px), so it is half the window wide on any screen. */
+  .map-panel{width:50vw;max-width:none;margin-left:calc(50% - 25vw);margin-right:0}
+  /* Capped so the whole globe fits in the window under the header, the status line and the
+     panel's own title row (about 200px together), with no scrolling. */
+  .map-panel .map-wrap{height:max(320px,min(calc(50vw * .82), calc(100vh - 200px)))}
 }
+/* Full screen: the panel fills the screen, its title row and buttons on top, the map the rest. The
+   API's full screen and the fallback overlay (fixed, over everything) look the same. */
+.map-panel.map-full{width:100vw;max-width:none;height:100vh;margin:0;padding:10px 14px;box-sizing:border-box;
+  display:flex;flex-direction:column;background:var(--bg)}
+.map-panel.map-overlay{position:fixed;inset:0;z-index:1000;height:100dvh}
+.map-panel.map-full .map-wrap{flex:1;height:auto;min-height:0}
+body.map-full-open{overflow:hidden}
+.map-exit{position:absolute;top:10px;right:10px;z-index:5;width:40px;height:40px;border-radius:50%;
+  border:1px solid var(--line2);background:var(--panel);color:var(--txt);font-size:18px;cursor:pointer}
+.map-exit:hover{border-color:var(--accent)}
+.map-exit[hidden]{display:none}
+#map-full svg{display:block}
 .map-wrap.grabbing{cursor:grabbing}
 .map-ctl{display:flex;gap:6px}
 .map-ctl button{background:var(--panel2);border:1px solid var(--line);color:var(--muted);font:inherit;font-size:11px;
@@ -294,6 +311,7 @@ main{max-width:1240px;margin:0 auto;padding:18px 22px 60px;display:flex;flex-dir
 .ptp-kv span{color:var(--muted);text-transform:uppercase;letter-spacing:.06em;font-size:11px}
 .ptp-kv b{font:600 12px var(--mono);text-align:right;overflow-wrap:anywhere}
 .ptp-kv b.bad{color:var(--bad)}
+.ptp-fw{text-decoration:none;cursor:help}
 @media (max-width:900px){
   .ptp-top{grid-template-columns:1fr 1fr;gap:12px}
   .ptp-top .ptp-link{grid-column:1/-1;order:-1}
@@ -448,7 +466,7 @@ main{max-width:1240px;margin:0 auto;padding:18px 22px 60px;display:flex;flex-dir
 .set-nav button:hover{color:var(--txt);border-color:var(--accent)}
 .set-nav button.on{color:var(--txt);border-color:var(--accent);background:var(--panel2)}
 /* One card at a time: these set their own display, so hidden needs saying. */
-.set-group[hidden],#set-account[hidden],.set-actions[hidden],#health-body .panel[hidden]{display:none}
+.set-group[hidden],#set-account[hidden],.set-actions[hidden],#health-body .panel[hidden],#alerts-body .panel[hidden]{display:none}
 .set-form,.set-group{display:flex;flex-direction:column;gap:12px}
 .set-group{scroll-margin-top:70px}
 .set-row{display:flex;flex-direction:column;gap:4px}

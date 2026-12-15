@@ -55,6 +55,7 @@
   // Per radio and end: the chart picked ("rate" or "signal"), and a MAC the eye has shown - kept,
   // because Live redraws the tab every second.
   const L2 = { chartKind: {}, macs: {} };
+  const RADIO_KEY = "hnm-link-radio";
 
   function gauge(e, side) {
     const pct = e && e.use_percent != null ? Math.min(100, e.use_percent) : 0;
@@ -81,12 +82,28 @@
     </div>`;
   }
 
+  // airOS reports the link distance in metres; a short Loco link reports 1 (and readings stored
+  // before this fix hold it), which is not a measurement. Shown as km/miles from a kilometre up,
+  // like the radio's own page, else metres/feet.
+  function distance(m) {
+    if (m == null || m <= 1) return null;
+    return m >= 1000 ? `${(m / 1000).toFixed(1)} km · ${(m / 1609.344).toFixed(1)} mi` : `${m} m · ${Math.round(m * 3.28084)} ft`;
+  }
+  // "WA.ar934x.v8.7.28.48851.261207.0751" (the far end's full build) shows as "v8.7.28", like the
+  // local side; the whole string stays in the tooltip.
+  function firmware(s) {
+    if (!s) return null;
+    const m = /v\d+(?:\.\d+){1,2}/.exec(s);
+    const short = m ? m[0] : s;
+    return short === s ? esc(s) : `<abbr class="ptp-fw" title="${esc(s)}">${esc(short)}</abbr>`;
+  }
+
   function linkArrow(r, local, info) {
     const meter = (label, v) => v == null ? "" : `<div class="ptp-meter"><span>${label}</span><b>${Math.round(v * 10) / 10}%</b><i style="width:${Math.min(100, v)}%"></i></div>`;
-    const dist = local && local.distance_m != null ? `${local.distance_m} m · ${Math.round(local.distance_m * 3.28084)} ft` : null;
+    const dist = distance(local && local.distance_m);
     return `<div class="ptp-link">
       ${info && info.ssid ? `<div class="ptp-ssid"><span>SSID</span> ${esc(info.ssid)}</div>` : ""}
-      <div class="ptp-arrow"><i class="tip l"></i><i class="tip r"></i><span class="ptp-dist">${dist ? esc(dist) : "link"}</span></div>
+      <div class="ptp-arrow"><i class="tip l"></i><i class="tip r"></i><span class="ptp-dist"${dist ? "" : ` title="The radios report no distance for this link (a short Loco link reports 1 m, which is not a measurement)."`}>${dist ? esc(dist) : "distance not measured"}</span></div>
       <div class="ptp-meters">${meter("Link potential", local && local.link_score)}${meter("Airtime", info && info.airtime_percent)}</div>
     </div>`;
   }
@@ -113,12 +130,12 @@
     const rows = [];
     const add = (k, v, cls = "") => { if (v != null && v !== "") rows.push(`<div class="ptp-kv"><span>${k}</span><b class="${cls}">${v}</b></div>`); };
     add("Device model", i && esc(i.model));
-    add("Firmware", i && esc(i.firmware));
+    add("Firmware", i && firmware(i.firmware));
     add("Network mode", i && esc(cap(i.network_mode)));
     add("Uptime", e && e.uptime_s != null ? dur(e.uptime_s) : null);
     add("CPU", i && i.cpu_percent != null ? `${Math.round(i.cpu_percent)}%` : null);
     add("Wireless mode", i && esc(MODES[i.wireless_mode] || i.wireless_mode));
-    add("Distance", e && e.distance_m != null ? `${e.distance_m} m` : null);
+    add("Distance", e ? distance(e.distance_m) : null);
     add("TX / RX bytes", i && (i.tx_bytes != null || i.rx_bytes != null) ? `${bytes(i.tx_bytes) || "—"} / ${bytes(i.rx_bytes) || "—"}` : null);
     add("CINR", i && i.cinr_db != null ? `+${Math.round(i.cinr_db)} dB` : null);
     add("Noise floor", e && e.noise_dbm != null ? `${Math.round(e.noise_dbm)} dBm` : null);
@@ -158,7 +175,13 @@
     const box = $("#link-radios");
     const d = L.data;
     if (!d || !d.configured) { box.innerHTML = `<section class="panel"><div class="empty">No radios set up. Enter them in the Settings tab.</div></section>`; return; }
-    box.innerHTML = d.radios.map(r => {
+    // One radio at a time: a sub-tab per radio, the last one picked remembered (no pages of cards).
+    const shown = HNMTabs.pick(null, HNMTabs.recall(RADIO_KEY), d.radios.map(r => r.id));
+    const tabs = d.radios.length > 1
+      ? `<div class="pane-tabs" role="tablist" aria-label="Radios">${d.radios.map(r =>
+          `<button class="pane-tab${r.id === shown ? " on" : ""}" type="button" role="tab" data-radio-tab="${esc(r.id)}" aria-selected="${r.id === shown}">${esc(r.label)}</button>`).join("")}</div>`
+      : "";
+    box.innerHTML = tabs + d.radios.filter(r => r.id === shown).map(r => {
       const local = r.latest.find(e => e.end === "local"), remote = r.latest.find(e => e.end === "remote");
       const info = r.info || null;
       const state = r.ok ? `<span class="dot ok"></span>${esc(r.source)}` : `<span class="dot bad"></span>${esc(r.error || "no answer")}`;
@@ -177,6 +200,10 @@
     }).join("");
     for (const r of d.radios)
       for (const svg of box.querySelectorAll(`.link-panel[data-radio="${r.id}"] .link-chart`)) chart(svg, (r.series || {})[svg.dataset.end] || [], svg.dataset.kind);
+    box.querySelectorAll("[data-radio-tab]").forEach(b => b.addEventListener("click", () => {
+      HNMTabs.remember(RADIO_KEY, b.dataset.radioTab);
+      render();
+    }));
     box.querySelectorAll(".ptp-switch button").forEach(b => b.addEventListener("click", () => {
       L2.chartKind[`${b.dataset.radio}:${b.dataset.end}`] = b.dataset.kind;
       render();

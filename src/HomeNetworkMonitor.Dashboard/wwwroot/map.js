@@ -13,13 +13,19 @@
     k: 1, home: null, layer: { points: [], arcs: [], shade: null, labels: [] },
     particles: [], comets: [], lastInteract: 0, dragging: false, hooks: {},
     // The globe's idle auto-spin redraws every country ~30 times a second, the heaviest thing on
-    // the page. It stays off on a phone-sized screen and when the system asks for less motion; on
-    // anything else, the first seconds of spinning are timed and it stops if they run slow. The
-    // globe stays the view either way, and drag, zoom and click-to-fly work as before.
+    // the page. It keeps turning slowly on a desktop, pausing while a dot is hovered or the globe
+    // is dragged and resuming a few seconds after. It stays off on a phone-sized screen and when
+    // the system asks for less motion. On anything that is neither (a tablet, a touch laptop), a
+    // few seconds of spinning are timed once the page has settled, and it stops if they run slow.
+    // That timing used to start at once, inside the page's own start-up work, so even a fast
+    // desktop measured "slow" and the globe stopped after a few turns.
     // spinOff says why it is off ("small", "reduced-motion", "slow"), or null while it spins.
-    spin: true, spinOff: null, spinFps: null,
+    spin: true, spinOff: null, spinFps: null, hovering: false,
   };
-  const SPIN_MIN_FPS = 25, SPIN_SAMPLE_S = 3;
+  const SPIN_MIN_FPS = 25, SPIN_SAMPLE_S = 3, SPIN_SETTLE_MS = 8000;
+  // A desktop: a fine pointer that can hover, on a wide screen. Its spin is never timed off.
+  const DESKTOP = !!(window.matchMedia && window.matchMedia("(hover: hover) and (pointer: fine) and (min-width: 900px)").matches);
+  const STARTED = performance.now();
   function spinAllowedAtStart() {
     const mq = q => window.matchMedia && window.matchMedia(q).matches;
     if (mq("(max-width: 640px)")) return "small";
@@ -126,9 +132,9 @@
       proj = d3.geoNaturalEarth1().fitExtent([[8, 10], [W - 8, H - 4]], { type: "FeatureCollection", features: feat50 });
       zoom.translateExtent([[0, 0], [W, H]]).extent([[0, 0], [W, H]]);
     } else {
-      // A desktop's globe is about half the page wide (its box is 0.6 of the width tall, so it
-      // fits with the glow); a phone's fills the box as before.
-      baseScale = window.matchMedia("(min-width:900px)").matches ? Math.min(W / 4, H / 2.4) : Math.min(W, H) / 2.25;
+      // The globe fills its box with room for the glow. On a desktop the whole map panel is about
+      // half the page wide (dashboard.css), so the globe is too.
+      baseScale = Math.min(W, H) / 2.25;
       const rot = prevRot || (M.home ? [-M.home.lon - 25, -Math.max(-40, Math.min(40, M.home.lat)) * 0.7, 0] : [70, -20, 0]);
       proj = d3.geoOrthographic().scale(baseScale * M.k).translate([W / 2, H / 2]).clipAngle(90).rotate(rot).precision(0.6);
       zoom.translateExtent([[-Infinity, -Infinity], [Infinity, Infinity]]);
@@ -249,8 +255,8 @@
       .attr("class", d => d.p.cls)
       .attr("cx", d => d.xy ? d.xy[0] : -99).attr("cy", d => d.xy ? d.xy[1] : -99)
       .attr("r", d => d.p.r * s).style("display", d => d.xy ? null : "none")
-      .on("mousemove", (ev, d) => M.hooks.onPointHover?.(ev, d.p))
-      .on("mouseleave", () => M.hooks.onPointLeave?.())
+      .on("mousemove", (ev, d) => { M.hovering = true; M.hooks.onPointHover?.(ev, d.p); })
+      .on("mouseleave", () => { M.hovering = false; M.lastInteract = performance.now(); M.hooks.onPointLeave?.(); })
       .on("click", (ev, d) => M.hooks.onPointClick?.(d.p));
     // labels: greedy placement in screen space, skipping any that would overlap a placed label or home
     const placed = [], homeXY = M.home ? P([M.home.lon, M.home.lat]) : null;
@@ -324,13 +330,13 @@
     const rawDt = (now - last) / 1000, dt = Math.min(0.1, rawDt); last = now;
     if (!document.hidden && proj) {
       // globe auto-spin when idle (see M.spin)
-      if (M.spin && M.view === "globe" && !M.dragging && now - M.lastInteract > 4000) {
+      if (M.spin && M.view === "globe" && !M.dragging && !M.hovering && now - M.lastInteract > 4000) {
         const r = proj.rotate(); proj.rotate([r[0] + dt * 4, r[1], r[2]]);
         geoAcc += dt;
         if (geoAcc > 1 / 30) { geoAcc = 0; renderGeo(); render(); }
         // Time the first seconds of spinning, once. A gap over half a second (a background tab
         // coming back, a debugger) is not a slow frame and is left out.
-        if (M.spinFps === null && rawDt < 0.5) {
+        if (!DESKTOP && M.spinFps === null && now - STARTED > SPIN_SETTLE_MS && rawDt < 0.5) {
           sampleT += rawDt; sampleN++;
           if (sampleT >= SPIN_SAMPLE_S) {
             M.spinFps = Math.round(sampleN / sampleT);

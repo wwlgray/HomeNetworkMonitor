@@ -7,12 +7,12 @@
 <!-- The host's default theme for browsers that have not picked one; theme-boot.js reads it and
      sets data-theme before the stylesheets load, so the first paint is already the right colours. -->
 <meta name="hnm-theme" content="{{THEME}}" data-auto-dark="{{THEME_DARK}}" data-auto-light="{{THEME_LIGHT}}">
-<script src="__STATIC__/js/theme-boot.js"></script>
-<link rel="stylesheet" href="__STATIC__/css/themes.css">
-<link rel="stylesheet" href="__STATIC__/css/dashboard.css">
-<link rel="stylesheet" href="__STATIC__/css/status.css">
+<script src="__STATIC__/js/theme-boot.js?v={{V}}"></script>
+<link rel="stylesheet" href="__STATIC__/css/themes.css?v={{V}}">
+<link rel="stylesheet" href="__STATIC__/css/dashboard.css?v={{V}}">
+<link rel="stylesheet" href="__STATIC__/css/status.css?v={{V}}">
 <!-- Installs to a phone's home screen: the manifest, its icon, and the iOS equivalents. -->
-<link rel="manifest" href="__STATIC__/app.webmanifest">
+<link rel="manifest" href="__STATIC__/app.webmanifest?v={{V}}">
 <link rel="icon" type="image/png" sizes="32x32" href="__STATIC__/icons/hnm-32.png">
 <link rel="apple-touch-icon" href="__STATIC__/icons/hnm-apple-180.png">
 <meta name="mobile-web-app-capable" content="yes">
@@ -124,10 +124,12 @@
         <button id="map-in" title="Zoom in">+</button>
         <button id="map-out" title="Zoom out">−</button>
         <button id="map-reset" title="Reset view">⟲</button>
+        <button id="map-full" title="Full screen" aria-label="Full screen" aria-pressed="false"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button>
       </div>
     </div>
     <div class="map-wrap" id="map-wrap">
       <svg id="worldmap"></svg>
+      <button class="map-exit" id="map-exit" type="button" title="Leave full screen (Esc)" aria-label="Leave full screen" hidden>✕</button>
       <div class="map-hint" id="map-hint">drag to spin · scroll to zoom · click a dot to fly there</div>
       <div class="map-tooltip" id="map-tip" hidden></div>
     </div>
@@ -228,18 +230,18 @@
   <div class="ip-list" id="ip-list"></div>
 </div>
 
-<script src="__STATIC__/_dashboard.js"></script>
-<script src="__STATIC__/vendor/d3.min.js"></script>
-<script src="__STATIC__/vendor/topojson-client.min.js"></script>
-<script src="__STATIC__/map.js"></script>
-<script src="__STATIC__/js/tabs.js"></script>
-<script src="__STATIC__/js/dashboard.js"></script>
-<script src="__STATIC__/js/theme.js"></script>
-<script src="__STATIC__/js/link.js"></script>
-<script src="__STATIC__/js/device.js"></script>
-<script src="__STATIC__/js/health.js"></script>
-<script src="__STATIC__/js/alerts.js"></script>
-<script src="__STATIC__/js/status.js"></script>
-<script src="__STATIC__/js/settings.js"></script>
+<script src="__STATIC__/_dashboard.js?v={{V}}"></script>
+<script src="__STATIC__/vendor/d3.min.js?v={{V}}"></script>
+<script src="__STATIC__/vendor/topojson-client.min.js?v={{V}}"></script>
+<script src="__STATIC__/map.js?v={{V}}"></script>
+<script src="__STATIC__/js/tabs.js?v={{V}}"></script>
+<script src="__STATIC__/js/dashboard.js?v={{V}}"></script>
+<script src="__STATIC__/js/theme.js?v={{V}}"></script>
+<script src="__STATIC__/js/link.js?v={{V}}"></script>
+<script src="__STATIC__/js/device.js?v={{V}}"></script>
+<script src="__STATIC__/js/health.js?v={{V}}"></script>
+<script src="__STATIC__/js/alerts.js?v={{V}}"></script>
+<script src="__STATIC__/js/status.js?v={{V}}"></script>
+<script src="__STATIC__/js/settings.js?v={{V}}"></script>
 </body>
 </html>

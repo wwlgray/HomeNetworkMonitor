@@ -58,7 +58,7 @@ public class NetworkLiveViewTests
     public void The_view_loads_every_script_and_stylesheet_the_dashboard_page_loads()
     {
         var view = View();
-        var assets = Regex.Matches(Rcl(), "(?:src|href)=\"__STATIC__/([^\"]+)\"")
+        var assets = Regex.Matches(Rcl(), "(?:src|href)=\"__STATIC__/([^\"?]+)(?:\\?[^\"]*)?\"")
             .Select(m => m.Groups[1].Value)
             // The home service writes _dashboard.js at runtime; the site has its own /js/site-config.js.
             .Where(a => a != "_dashboard.js")
@@ -118,7 +118,7 @@ public class NetworkLiveViewTests
         Assert.True(missing.Count == 0, "The demo view is missing: " + string.Join(", ", missing));
         Assert.DoesNotContain("data-tab=\"settings\"", demo);
         Assert.Contains("Demo data, not a real network", demo);
-        var scripts = Regex.Matches(Rcl(), @"src=""__STATIC__/([^""]+\.js)""").Select(m => m.Groups[1].Value)
+        var scripts = Regex.Matches(Rcl(), @"src=""__STATIC__/([^""?]+\.js)(?:\?[^""]*)?""").Select(m => m.Groups[1].Value)
             .Where(a => a is not "_dashboard.js" and not "js/settings.js").ToList();
         foreach (var script in scripts) Assert.Contains($"/_content/HomeNetworkMonitor.Dashboard/{script}", demo);
         Assert.DoesNotMatch(@"(?<![\d.])(?:\d{1,3}\.){3}\d{1,3}(?![\d.])", demo);

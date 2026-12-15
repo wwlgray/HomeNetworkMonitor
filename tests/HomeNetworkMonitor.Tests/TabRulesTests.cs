@@ -91,7 +91,7 @@ public partial class TabRulesTests
         Assert.Matches(LinkTab(), html);
         var tabs = html.IndexOf("js/tabs.js", StringComparison.Ordinal);
         Assert.True(tabs > 0, "tabs.js is not loaded");
-        foreach (var user in new[] { "js/dashboard.js", "js/health.js" })
+        foreach (var user in new[] { "js/dashboard.js", "js/health.js", "js/link.js", "js/alerts.js" })
             Assert.True(html.IndexOf(user, StringComparison.Ordinal) > tabs, $"{user} loads before tabs.js");
         var settings = html.IndexOf("js/settings.js", StringComparison.Ordinal);
         Assert.True(settings < 0 || settings > tabs, "settings.js loads before tabs.js");
@@ -105,6 +105,14 @@ public partial class TabRulesTests
         Assert.Contains("HNMTabs.remember", health);
         foreach (var card in new[] { "Key machines", "Internet", "Failover timeline", "Tailscale" }) Assert.Contains($"\"{card}\"", health);
 
+        // No pages of stacked cards: PTP Link shows one radio, Alerts one card, each remembered.
+        var link = File.ReadAllText(Dashboard("js", "link.js"));
+        Assert.Contains("HNMTabs.recall(RADIO_KEY)", link);
+        Assert.Contains("d.radios.filter(r => r.id === shown)", link);
+        var alerts = File.ReadAllText(Dashboard("js", "alerts.js"));
+        Assert.Contains("HNMTabs.pick", alerts);
+        foreach (var card in new[] { "\"Open\"", "\"Rules\"", "\"History\"" }) Assert.Contains(card, alerts);
+
         var settings = File.ReadAllText(Dashboard("js", "settings.js"));
         Assert.Contains("key: \"security\", name: \"Security\"", settings);
         Assert.Contains("showSection", settings);
@@ -113,6 +121,23 @@ public partial class TabRulesTests
         var dashboard = File.ReadAllText(Dashboard("js", "dashboard.js"));
         Assert.Contains("HNMTabs.fromHash(location.hash)", dashboard);
     }
+
+    [Fact]
+    public void Home_versions_every_script_stylesheet_and_manifest_url_with_its_build()
+    {
+        // A cached copy of an older file must never run with a newer page: every local script,
+        // stylesheet and manifest URL carries ?v=<build>, so each install changes them all.
+        var html = HomeNetworkMonitor.Service.DashboardConfig.PatchShell(File.ReadAllText(Dashboard("dashboard.html")), null, null, null, null);
+        var version = HomeNetworkMonitor.Service.DashboardConfig.AssetVersion;
+        Assert.False(string.IsNullOrWhiteSpace(version));
+        Assert.DoesNotContain("{{V}}", html);
+        var urls = AssetUrl().Matches(html).Select(m => m.Groups["url"].Value).ToList();
+        Assert.True(urls.Count >= 15, $"only {urls.Count} asset links found");
+        Assert.All(urls, u => Assert.EndsWith($"?v={version}", u));
+    }
+
+    [GeneratedRegex("""<(?:script|link)\b[^>]*?(?:src|href)="(?<url>/[^"]+?\.(?:js|css|webmanifest)(?:\?[^"]*)?)"[^>]*>""")]
+    private static partial Regex AssetUrl();
 
     [GeneratedRegex("""<button class="tab" data-tab="link" id="tab-link" hidden>PTP Link</button>""")]
     private static partial Regex LinkTab();

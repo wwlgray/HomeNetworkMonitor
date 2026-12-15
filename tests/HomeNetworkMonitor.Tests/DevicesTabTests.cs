@@ -119,7 +119,7 @@ public class DevicesTabTests : IDisposable
     {
         var shell = File.ReadAllText(Path.Combine(FindWwwroot(), "dashboard.html"));
         var html = DashboardConfig.PatchShell(shell, null, null, null, null);
-        Assert.Contains($"<script src=\"{DashboardConfig.Path}\"></script>", html);
+        Assert.Contains($"<script src=\"{DashboardConfig.Path}?v={DashboardConfig.AssetVersion}\"></script>", html);
         Assert.DoesNotContain("HomeNetworkMonitor.Dashboard/_dashboard.js", html);
 
         var config = DashboardConfig.ForLocalService();

@@ -53,6 +53,18 @@ internal static class DashboardConfig
     /// the default theme for browsers that have not picked one. A theme value that is not one of
     /// the known ids is replaced by the safe default, so a stray setting cannot inject markup.
     /// </summary>
+    /// <summary>The build this service runs (the commit in its informational version, else the
+    /// assembly's build id): the ?v= on every script and stylesheet URL the shell carries.</summary>
+    public static readonly string AssetVersion = ((Func<string>)(() =>
+    {
+        var info = typeof(DashboardConfig).Assembly
+            .GetCustomAttributes(typeof(System.Reflection.AssemblyInformationalVersionAttribute), false)
+            .OfType<System.Reflection.AssemblyInformationalVersionAttribute>().FirstOrDefault()?.InformationalVersion;
+        var plus = info?.IndexOf('+') ?? -1;
+        if (plus >= 0 && info!.Length > plus + 1) { var sha = info[(plus + 1)..]; return sha.Length > 12 ? sha[..12] : sha; }
+        return typeof(DashboardConfig).Assembly.ManifestModule.ModuleVersionId.ToString("N")[..12];
+    }))();
+
     public static string PatchShell(string html, string? title, string? theme, string? autoDark, string? autoLight)
     {
         static string Pick(string? value, IEnumerable<string> allowed, string fallback) =>
@@ -63,6 +75,9 @@ internal static class DashboardConfig
             .Replace("{{THEME}}", Pick(theme, ["auto", .. SettingsStore.DarkThemes, .. SettingsStore.LightThemes], "default"))
             .Replace("{{THEME_DARK}}", Pick(autoDark, SettingsStore.DarkThemes, "default"))
             .Replace("{{THEME_LIGHT}}", Pick(autoLight, SettingsStore.LightThemes, "daylight"))
+            // Every script and stylesheet URL carries the build, so a cached copy of an older
+            // file is never used with a newer page.
+            .Replace("{{V}}", AssetVersion)
             // This service's own config, not the library's default copy.
             .Replace("__STATIC__/_dashboard.js", Path)
             .Replace("__STATIC__", StaticPrefix);

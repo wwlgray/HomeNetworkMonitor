@@ -40,7 +40,7 @@ public static class AirOsStatus
 
         var freq = Int(wireless, "frequency");
         var chan = Int(wireless, "chanbw");
-        var distance = Int(sta, "distance") ?? Int(wireless, "distance");
+        var distance = Metres(Int(sta, "distance")) ?? Metres(Int(wireless, "distance"));
         var throughput = Get(wireless, "throughput");
 
         var local = new RadioSample(t, radio, "local", SourceHttp,
@@ -66,7 +66,7 @@ public static class AirOsStatus
             TxKbps: Num(remote, "tx_throughput"),
             // The far end sends what this end receives, and receives what this end sends.
             TxRate: local.RxRate, RxRate: local.TxRate,
-            FrequencyMhz: freq, ChannelMhz: chan, DistanceM: Int(remote, "distance") ?? distance,
+            FrequencyMhz: freq, ChannelMhz: chan, DistanceM: Metres(Int(remote, "distance")) ?? distance,
             UptimeS: Long(remote, "uptime"),
             EthMbps: EthernetSpeed(Get(remote, "ethlist")));
         return (local, remoteSample);
@@ -150,6 +150,11 @@ public static class AirOsStatus
         }
         return null;
     }
+
+    /// <summary>airOS's link distance, in metres (python-airos documents it so; real longer links
+    /// read 750, 1200, 3450). A Loco5AC on a short link reports 1 in sta.distance and 0 in
+    /// wireless.distance - not a measurement - so 1 or less is "not measured", never "1 m".</summary>
+    public static int? Metres(int? reported) => reported is > 1 ? reported : null;
 
     private static string? Mcs(int? index, int? streams) =>
         index is null ? null : streams is > 0 ? $"MCS {index} x{streams}" : $"MCS {index}";

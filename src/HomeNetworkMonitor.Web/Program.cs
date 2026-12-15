@@ -149,9 +149,21 @@ app.Use(async (context, next) =>
     SecurityHeaders.Apply(context.Response.Headers);
     await next();
 });
-// The icons and the site's own scripts and styles come from copies embedded in the assembly,
-// ahead of the static files, so the host's file permissions cannot turn them into 404s
-// (EmbeddedAssets). Those paths only.
+// A missing file (a path with an extension that ends up 404) is never cacheable: a CDN in front
+// once kept a 404 for a script that had only been unreadable for a moment.
+app.Use(async (context, next) =>
+{
+    context.Response.OnStarting(() =>
+    {
+        if (context.Response.StatusCode == StatusCodes.Status404NotFound && Path.HasExtension(context.Request.Path.Value))
+            context.Response.Headers.CacheControl = "no-store";
+        return Task.CompletedTask;
+    });
+    await next();
+});
+// The Dashboard library, the icons and the site's own scripts and styles come from copies
+// embedded in the assembly, ahead of the static files, so the host's file permissions cannot turn
+// them into 404s (EmbeddedAssets). Those paths only.
 app.Use(async (context, next) =>
 {
     if (!await EmbeddedAssets.TryServeAsync(context)) await next();

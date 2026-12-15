@@ -81,11 +81,22 @@
     if (!data) { box.innerHTML = `<section class="panel"><div class="empty">Loading…</div></section>`; return; }
     const open = data.alerts.filter(a => !a.cleared);
     const past = data.alerts.filter(a => a.cleared);
-    const section = (title, sub, body) => `<section class="panel"><div class="panel-head"><h2>${title}</h2><span class="panel-sub">${sub}</span></div>${body}</section>`;
-    box.innerHTML =
-      section("Open", open.length ? `${open.length} open` : "", open.length ? `<ol class="al-list">${open.map(a => item(a, true)).join("")}</ol>` : `<div class="empty">Nothing open. All clear.</div>`) +
-      section("Rules", data.editable || data.rules_editable ? "turn off or snooze" : "", rules(data)) +
-      section("History", `last ${data.alerts.length}`, past.length ? `<ol class="al-list">${past.map(a => item(a, false)).join("")}</ol>` : `<div class="empty">No alerts yet.</div>`);
+    // Three cards, one at a time: a sub-tab each, the last one picked remembered.
+    const cards = [
+      ["open", "Open", open.length ? `${open.length} open` : "", open.length ? `<ol class="al-list">${open.map(a => item(a, true)).join("")}</ol>` : `<div class="empty">Nothing open. All clear.</div>`],
+      ["rules", "Rules", data.editable || data.rules_editable ? "turn off or snooze" : "", rules(data)],
+      ["history", "History", `last ${data.alerts.length}`, past.length ? `<ol class="al-list">${past.map(a => item(a, false)).join("")}</ol>` : `<div class="empty">No alerts yet.</div>`],
+    ];
+    const show = HNMTabs.pick(null, HNMTabs.recall(PANE_KEY), cards.map(c => c[0]));
+    box.innerHTML = `<div class="pane-tabs" role="tablist" aria-label="Alerts">${cards.map(([key, title]) =>
+        `<button class="pane-tab${key === show ? " on" : ""}" type="button" role="tab" data-al="${key}" aria-selected="${key === show}">${title}${key === "open" && open.length ? ` <span class="dev-n">${open.length}</span>` : ""}</button>`).join("")}</div>` +
+      cards.map(([key, title, sub, body]) =>
+        `<section class="panel" data-al-pane="${key}" role="tabpanel"${key === show ? "" : " hidden"}><div class="panel-head"><h2>${title}</h2><span class="panel-sub">${sub}</span></div>${body}</section>`).join("");
+    box.querySelectorAll("[data-al]").forEach(b => b.addEventListener("click", () => {
+      HNMTabs.remember(PANE_KEY, b.dataset.al);
+      box.querySelectorAll("[data-al]").forEach(x => { x.classList.toggle("on", x === b); x.setAttribute("aria-selected", x === b); });
+      box.querySelectorAll("[data-al-pane]").forEach(p => { p.hidden = p.dataset.alPane !== b.dataset.al; });
+    }));
     for (const b of box.querySelectorAll("button[data-rule]"))
       b.addEventListener("click", () => change({
         rule: b.dataset.rule,
@@ -94,6 +105,7 @@
       }));
   }
 
+  const PANE_KEY = "hnm-alerts-pane";
   window.addEventListener("hnm-tab", e => {
     visible = e.detail === "alerts";
     if (visible) { note = ""; render(); load(); }

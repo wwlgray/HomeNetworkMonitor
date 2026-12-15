@@ -65,6 +65,41 @@ public class PtpLinkTests : IDisposable
     }
 
     [Fact]
+    public void A_short_loco5ac_link_reports_distance_1_which_is_not_a_measurement()
+    {
+        // The shape real Loco5AC captures have on a short link (and what the live radios sent):
+        // wireless.distance 0, sta.distance 1, sta.remote.distance 1. Shown as "1 m · 3 ft" it was
+        // wrong; it is "not measured" now.
+        var (local, remote) = AirOsStatus.Parse(Fixture(n =>
+        {
+            n["wireless"]!["distance"] = 0;
+            n["wireless"]!["sta"]![0]!["distance"] = 1;
+            n["wireless"]!["sta"]![0]!["remote"]!["distance"] = 1;
+        }), "a", 1_000);
+        Assert.Null(local.DistanceM);
+        Assert.Null(remote!.DistanceM);
+    }
+
+    [Theory]
+    [InlineData(3450)] // a real LiteBeam 5AC PtP capture
+    [InlineData(1200)] // a real NanoStation PtP capture
+    [InlineData(750)]
+    public void A_measured_distance_is_metres_as_reported(int metres)
+    {
+        var (local, remote) = AirOsStatus.Parse(Fixture(n =>
+        {
+            n["wireless"]!["distance"] = metres;
+            n["wireless"]!["sta"]![0]!["distance"] = metres;
+            n["wireless"]!["sta"]![0]!["remote"]!["distance"] = metres;
+        }), "a", 1_000);
+        Assert.Equal(metres, local.DistanceM);
+        Assert.Equal(metres, remote!.DistanceM);
+        Assert.Null(AirOsStatus.Metres(1));
+        Assert.Null(AirOsStatus.Metres(0));
+        Assert.Null(AirOsStatus.Metres(null));
+    }
+
+    [Fact]
     public void A_status_without_a_far_end_has_no_remote_details()
     {
         var info = AirOsStatus.Info(Fixture(n => n["wireless"]!["sta"] = new JsonArray()), "b", 1_000);

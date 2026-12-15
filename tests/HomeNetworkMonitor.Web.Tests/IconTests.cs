@@ -216,6 +216,16 @@ public sealed partial class IconTests : IDisposable
         var library = Path.Combine(root!, "src", "HomeNetworkMonitor.Dashboard", "wwwroot");
         foreach (var file in Directory.EnumerateFiles(library, "*.*", SearchOption.AllDirectories).Where(f => Path.GetExtension(f).Length > 0))
             Assert.Contains(EmbeddedAssets.LibraryPrefix + Path.GetRelativePath(library, file).Replace('\\', '/'), EmbeddedAssets.Paths);
+        // Every local script, stylesheet and manifest URL on every page carries the build, so a CDN
+        // or browser cache never serves an older file with a newer page.
+        var versioned = pages.SelectMany(html => VersionableLink().Matches(html).Select(m => m.Groups["url"].Value)).ToList();
+        Assert.True(versioned.Count >= 20, $"only {versioned.Count} asset links found");
+        Assert.All(versioned, u => Assert.Contains($"v={AssetVersion.Value}", u));
+        // A missing asset is never cacheable (a CDN once kept a 404 for a script).
+        var missing = await client.GetAsync("/_content/HomeNetworkMonitor.Dashboard/js/nope.js?v=x");
+        Assert.Equal(HttpStatusCode.NotFound, missing.StatusCode);
+        Assert.True(missing.Headers.CacheControl?.NoStore, "a 404 for an asset must be no-store");
+
         var map = await client.GetAsync("/_content/HomeNetworkMonitor.Dashboard/vendor/countries-110m.json");
         Assert.Equal(HttpStatusCode.OK, map.StatusCode);
         Assert.Equal("application/json", map.Content.Headers.ContentType?.MediaType);
@@ -251,4 +261,7 @@ public sealed partial class IconTests : IDisposable
 
     [GeneratedRegex("(?:src|href)=\"(?<href>/(?:js/|css/|_content/HomeNetworkMonitor\\.Dashboard/)[^\"]+\\.(?:js|css)(?:\\?[^\"]*)?)\"")]
     private static partial Regex SiteAssetLink();
+
+    [GeneratedRegex("""<(?:script|link)\b[^>]*?(?:src|href)="(?<url>/[^"/][^"]*?\.(?:js|css|webmanifest)(?:\?[^"]*)?)"[^>]*>""")]
+    private static partial Regex VersionableLink();
 }

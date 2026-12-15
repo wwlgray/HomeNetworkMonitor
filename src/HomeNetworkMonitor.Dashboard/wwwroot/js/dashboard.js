@@ -523,6 +523,43 @@
   $("#map-in").addEventListener("click", () => TMMap.zoomBy(1.6));
   $("#map-out").addEventListener("click", () => TMMap.zoomBy(1 / 1.6));
   $("#map-reset").addEventListener("click", () => TMMap.reset());
+
+  // Full screen: the whole map panel (canvas, labels, Flat/Globe/zoom buttons) fills the screen,
+  // through the Fullscreen API where the browser has it and a fixed overlay where it does not
+  // (iPhone Safari, for one). Esc or the ✕ brings it back; the panel's own size returns with it, and
+  // map.js re-lays the map out on any change of size, so the globe fills either box and keeps spinning.
+  const mapPanel = document.querySelector(".map-panel");
+  const fsElement = () => document.fullscreenElement || document.webkitFullscreenElement || null;
+  const isFull = () => fsElement() === mapPanel || mapPanel.classList.contains("map-overlay");
+  function showFull(on) {
+    mapPanel.classList.toggle("map-full", on);
+    document.body.classList.toggle("map-full-open", on);
+    $("#map-exit").hidden = !on;
+    $("#map-full").setAttribute("aria-pressed", on);
+    $("#map-full").title = on ? "Leave full screen (Esc)" : "Full screen";
+  }
+  async function enterFull() {
+    const request = mapPanel.requestFullscreen || mapPanel.webkitRequestFullscreen;
+    if (request) {
+      try { await request.call(mapPanel); showFull(true); return; } catch { /* refused: use the overlay */ }
+    }
+    mapPanel.classList.add("map-overlay");
+    showFull(true);
+  }
+  async function leaveFull() {
+    if (fsElement()) {
+      const exit = document.exitFullscreen || document.webkitExitFullscreen;
+      try { await exit.call(document); } catch { /* already out */ }
+    }
+    mapPanel.classList.remove("map-overlay");
+    showFull(false);
+  }
+  $("#map-full").addEventListener("click", () => isFull() ? leaveFull() : enterFull());
+  $("#map-exit").addEventListener("click", leaveFull);
+  // Esc in the API's full screen is the browser's; this keeps the page in step with it.
+  for (const ev of ["fullscreenchange", "webkitfullscreenchange"])
+    document.addEventListener(ev, () => { if (!fsElement() && !mapPanel.classList.contains("map-overlay")) showFull(false); });
+  document.addEventListener("keydown", e => { if (e.key === "Escape" && mapPanel.classList.contains("map-overlay")) leaveFull(); });
   function setMapButtons(view) {
     $("#map-flat").classList.toggle("on", view === "flat");
     $("#map-globe").classList.toggle("on", view === "globe");
