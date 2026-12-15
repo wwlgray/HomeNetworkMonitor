@@ -61,7 +61,14 @@ public sealed class SqlServerTests : IAsyncLifetime
             await connection.OpenAsync();
             var folder = SchemaScripts.Folder(AppContext.BaseDirectory, DatabaseProvider.SqlServer);
             await SchemaScripts.ApplyAsync(connection, DatabaseProvider.SqlServer, folder);
-            await SchemaScripts.ApplyAsync(connection, DatabaseProvider.SqlServer, folder); // idempotent
+            // The runner skips recorded scripts, so forget them and run every one again: the SQL
+            // Server scripts must stay safe to run by hand a second time.
+            await using (var forget = connection.CreateCommand())
+            {
+                forget.CommandText = "DELETE FROM dbo.SiteSchemaScript";
+                await forget.ExecuteNonQueryAsync();
+            }
+            await SchemaScripts.ApplyAsync(connection, DatabaseProvider.SqlServer, folder);
         }
         var options = new DbContextOptionsBuilder<HnmDbContext>();
         SiteDatabase.Configure(options, DatabaseProvider.SqlServer, Database);
@@ -74,9 +81,10 @@ public sealed class SqlServerTests : IAsyncLifetime
         if (!_available) return;
         await using var db = await ReadyAsync();
         var applied = await db.Database.SqlQueryRaw<string>("SELECT Script AS Value FROM dbo.SiteSchemaScript").ToListAsync();
-        Assert.Equal(["001_CreateSiteTables", "002_CreateNetworkTables"], applied.Order());
-        // The model reads every table the scripts made.
+        Assert.Equal(["001_CreateSiteTables", "002_CreateNetworkTables", "003_AddDeviceFirstSeen"], applied.Order());
+        // The model reads every table the scripts made, and the columns later scripts added.
         Assert.Equal(0, await db.NetworkSnapshots.CountAsync());
+        Assert.Equal(0, await db.Set<NetworkSnapshotDevice>().CountAsync(d => d.FirstSeenUnix != null));
         Assert.Equal(0, await db.SiteAdmins.CountAsync());
         Assert.Equal(0, await db.SiteSettings.CountAsync());
     }

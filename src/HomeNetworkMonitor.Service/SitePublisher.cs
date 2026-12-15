@@ -1060,17 +1060,18 @@ public sealed class SitePublisher : IDisposable
     {
         // The inventory's vendor and tags ride on every snapshot row, keyed the same way, so the
         // site's Devices tab shows what home's does. Neither is an address.
-        var known = new Dictionary<string, (string? Vendor, string[] Tags)>(StringComparer.Ordinal);
+        // So does the inventory's first sighting: the site cannot work it out on its own.
+        var known = new Dictionary<string, (string? Vendor, string[] Tags, long FirstSeen)>(StringComparer.Ordinal);
         var vendors = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         foreach (var d in _store.Devices())
         {
             if (RealMac(d.Mac) is not { } realMac) continue;
             var vendor = string.IsNullOrWhiteSpace(d.Vendor) ? null : d.Vendor.Trim();
             if (vendor is not null) vendors[realMac] = vendor;
-            known.TryAdd(DeviceKeys.For(_store, realMac), (vendor, [.. Store.ParseTags(d.Tags)]));
+            known.TryAdd(DeviceKeys.For(_store, realMac), (vendor, [.. Store.ParseTags(d.Tags)], d.FirstSeen.ToUnixTimeSeconds()));
         }
         PushDevice Describe(PushDevice row) => known.TryGetValue(row.DeviceKey, out var k)
-            ? row with { Vendor = k.Vendor, Tags = k.Tags.Length > 0 ? k.Tags : null }
+            ? row with { Vendor = k.Vendor, Tags = k.Tags.Length > 0 ? k.Tags : null, FirstSeen = k.FirstSeen }
             : row;
 
         var traffic = DeviceRows(since, online: false).Select(Describe).ToList();

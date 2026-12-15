@@ -380,6 +380,11 @@ public sealed class NetworkLiveController(HnmDbContext db, SiteSettings settings
         string[] TagsOf(string key) => described.TryGetValue(key, out var d) && d.Tags is { Length: > 0 } t
             ? t.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries) : [];
         double RateOf(string key) => onlineKeys.Contains(key) && described.TryGetValue(key, out var d) ? d.RateBps ?? 0 : 0;
+        // First seen is home's inventory value when the snapshot carries it. Without it the
+        // earliest rollup is the best the site has (a lower bound inside 30 days), and a device
+        // with neither has an unknown first sighting - never "now": a quiet device that has sat on
+        // the network for weeks would otherwise show as new on every refresh.
+        long? HomeFirstSeen(string key) => described.TryGetValue(key, out var d) ? d.FirstSeenUnix : null;
         var inventory = seen.Select(s => new
             {
                 device_key = s.Key,
@@ -388,7 +393,7 @@ public sealed class NetworkLiveController(HnmDbContext db, SiteSettings settings
                 tags = TagsOf(s.Key),
                 online = onlineKeys.Contains(s.Key),
                 rate_bps = RateOf(s.Key),
-                first_seen = Unix(s.First),
+                first_seen = (long?)(HomeFirstSeen(s.Key) ?? Unix(s.First)),
                 last_seen = onlineKeys.Contains(s.Key) ? Unix(snap!.Taken_Date) : Unix(s.Last.AddHours(1)),
             })
             .Concat((snap?.DeviceRows ?? []).Where(d => d.DeviceKey != null && seen.All(s => s.Key != d.DeviceKey))
@@ -400,7 +405,7 @@ public sealed class NetworkLiveController(HnmDbContext db, SiteSettings settings
                     tags = TagsOf(d.DeviceKey!),
                     online = onlineKeys.Contains(d.DeviceKey!),
                     rate_bps = RateOf(d.DeviceKey!),
-                    first_seen = Unix(snap!.Taken_Date),
+                    first_seen = HomeFirstSeen(d.DeviceKey!),
                     last_seen = Unix(snap!.Taken_Date),
                 }))
             .OrderByDescending(d => d.online).ThenBy(d => d.name)

@@ -8,8 +8,9 @@
   // which the CSP blocks.
   const STATIC = (window.HNM && window.HNM.static) || "";
   const M = {
-    // The globe for a first visit; a browser that picked Flat or Globe keeps its pick.
-    view: (() => { try { return localStorage.getItem("tm.view") || "globe"; } catch { return "globe"; } })(),
+    // Always the globe. The Flat button is hidden and an old saved "flat" pick is dropped, so
+    // nobody is stuck on it; the flat code below stays, unreachable from the page.
+    view: (() => { try { localStorage.removeItem("tm.view"); } catch { } return "globe"; })(),
     k: 1, home: null, layer: { points: [], arcs: [], shade: null, labels: [] },
     particles: [], comets: [], lastInteract: 0, dragging: false, hooks: {},
     // The globe's idle auto-spin redraws every country ~30 times a second, the heaviest thing on
@@ -132,9 +133,9 @@
       proj = d3.geoNaturalEarth1().fitExtent([[8, 10], [W - 8, H - 4]], { type: "FeatureCollection", features: feat50 });
       zoom.translateExtent([[0, 0], [W, H]]).extent([[0, 0], [W, H]]);
     } else {
-      // The globe fills its box with room for the glow. On a desktop the whole map panel is about
-      // half the page wide (dashboard.css), so the globe is too.
-      baseScale = Math.min(W, H) / 2.25;
+      // The globe, its halo and its arcs all fit inside the box with a margin on every side, in
+      // the page and in full screen. Zoom (scaleExtent from 1) only goes bigger than this.
+      baseScale = globeFitScale(W, H);
       const rot = prevRot || (M.home ? [-M.home.lon - 25, -Math.max(-40, Math.min(40, M.home.lat)) * 0.7, 0] : [70, -20, 0]);
       proj = d3.geoOrthographic().scale(baseScale * M.k).translate([W / 2, H / 2]).clipAngle(90).rotate(rot).precision(0.6);
       zoom.translateExtent([[-Infinity, -Infinity], [Infinity, Infinity]]);
@@ -153,12 +154,23 @@
     countryPaths.attr("d", path);
     if (M.view === "globe") {
       const [cx, cy] = proj.translate(), r = proj.scale();
-      gAtmo.selectAll("circle").data([0]).join("circle").attr("cx", cx).attr("cy", cy).attr("r", r * 1.14).attr("fill", "url(#atmo)");
+      gAtmo.selectAll("circle").data([0]).join("circle").attr("cx", cx).attr("cy", cy).attr("r", r * HALO_R).attr("fill", "url(#atmo)");
       gSphere.selectAll("path").data([0]).join("path").attr("class", "sphere-fill").attr("d", path({ type: "Sphere" }));
     } else {
       gAtmo.selectAll("*").remove(); gSphere.selectAll("*").remove();
     }
   }
+
+  // How far past the sphere things are drawn, as a multiple of its radius: the halo circle is
+  // r * HALO_R, and an arc's highest point is lifted to r * (1 + ARC_LIFT_MAX) (arcPoint). The
+  // glow filter blurs a few pixels beyond that, which EDGE_MARGIN covers.
+  const HALO_R = 1.14, ARC_LIFT_MAX = 0.22, EDGE_MARGIN = 10, LABEL_MARGIN = 4;
+  const OUTER_R = Math.max(HALO_R, 1 + ARC_LIFT_MAX);
+  // The sphere's radius at zoom 1: the smaller of the box's sides, less the margin, over the
+  // outermost glow. The old min(W, H) / 2.25 put the halo (0.507) and arcs (0.542 of the side)
+  // past the edge (0.5), and the canvas cut them off.
+  function globeFitScale(w, h) { return Math.max(40, (Math.min(w, h) / 2 - EDGE_MARGIN) / OUTER_R); }
+  M.globeFitScale = globeFitScale;
 
   /* ------------------------------------------------------------------ geometry helpers */
   const center = () => { const r = proj.rotate(); return [-r[0], -r[1]]; };
@@ -183,7 +195,7 @@
     const g = arc.interp(t);
     if (!visible(g)) return null;
     const p = proj(g), [cx, cy] = proj.translate();
-    const lift = 1 + Math.sin(Math.PI * t) * Math.min(0.22, 0.05 + arc.dist * 0.12);  // altitude
+    const lift = 1 + Math.sin(Math.PI * t) * Math.min(ARC_LIFT_MAX, 0.05 + arc.dist * 0.12);  // altitude
     return [cx + (p[0] - cx) * lift, cy + (p[1] - cy) * lift];
   }
   function arcD(arc) {
@@ -266,9 +278,16 @@
     for (const l of (L.labels || [])) {
       const xy = P([l.lon, l.lat]); if (!xy) continue;
       const w = Math.max(l.text.length * 6.6, (l.sub || "").length * 6) + 8, h = 26;
-      for (const [dx, dy, anchor] of offsets) {
-        const sx = xy[0] * zk + dx, sy = xy[1] * zk + dy;
+      for (let [dx, dy, anchor] of offsets) {
+        let sx = xy[0] * zk + dx, sy = xy[1] * zk + dy;
         const box = { x: anchor === "start" ? sx : sx - w, y: sy - 12, w, h };
+        // On the globe (screen space, no zoom group) a label near the edge is shifted inward so
+        // the canvas never cuts it off; its leader line still runs from the dot.
+        if (M.view === "globe") {
+          const ox = Math.max(0, LABEL_MARGIN - box.x) - Math.max(0, box.x + w - (W - LABEL_MARGIN));
+          const oy = Math.max(0, LABEL_MARGIN - box.y) - Math.max(0, box.y + h - (H - LABEL_MARGIN));
+          dx += ox; dy += oy; box.x += ox; box.y += oy;
+        }
         const hit = placed.some(q => box.x < q.x + q.w && box.x + box.w > q.x && box.y < q.y + q.h && box.y + box.h > q.y)
           || (homeXY && Math.hypot(homeXY[0] * zk - (box.x + w / 2), homeXY[1] * zk - (box.y + h / 2)) < 44);
         if (!hit) { placed.push(box); labs.push({ l, xy, dx, dy, anchor }); break; }

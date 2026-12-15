@@ -110,6 +110,9 @@ public class NetworkSnapshotDevice
     public double? RateBps { get; set; }
     /// <summary>How it is connected ("ethernet", "wireless"), for an online device.</summary>
     [MaxLength(20)] public string? ConnType { get; set; }
+    /// <summary>When home's inventory first saw the device, unix seconds. Null for rows pushed
+    /// before home sent it.</summary>
+    public long? FirstSeenUnix { get; set; }
 }
 
 /// <summary>One company row of the newest snapshot. Company and country only.</summary>

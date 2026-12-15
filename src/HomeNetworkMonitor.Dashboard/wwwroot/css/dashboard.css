@@ -78,6 +78,8 @@ main{max-width:1240px;margin:0 auto;padding:18px 22px 60px;display:flex;flex-dir
 .panel-sub{font-size:11px;color:var(--muted);font-family:var(--mono)}
 .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:16px}
 .grid[hidden]{display:none}
+/* New & returning holds at most twelve short rows: size it to them, not to Top talkers beside it. */
+#panel-new{align-self:start}
 /* ---- the tabs over the panels below the map ---- */
 .pane-tabs{display:flex;gap:4px;margin:0 0 12px;flex-wrap:wrap}
 .pane-tab{background:none;border:1px solid transparent;color:var(--muted);font:inherit;font-size:13px;font-weight:600;
@@ -116,15 +118,15 @@ main{max-width:1240px;margin:0 auto;padding:18px 22px 60px;display:flex;flex-dir
 .map-panel{width:calc(100vw - 48px);margin-left:calc(50% - 50vw + 24px)}
 .map-panel .map-wrap{position:relative;height:clamp(380px,58vh,680px);border-radius:10px;overflow:hidden;background:var(--map-bg);cursor:grab}
 #worldmap{width:100%;height:100%;display:block}
-/* On a desktop the whole Activity map panel - the canvas and its Flat/Globe/zoom buttons - is about
-   half the page wide and centred, and the globe fills it (map.js sizes the globe to the box). The
-   flat map gets the same box. Narrower screens keep the window-wide map above; phones, below. */
+/* On a desktop the whole Activity map panel - the canvas and its zoom/full-screen buttons - is a
+   quarter of the window wide (640px at 2560, 480px at 1920, never under 420px) and centred, so it
+   does not eat the page; the full-screen button is how it gets big. map.js fits the globe, its
+   halo and its arcs inside the box: about 465px of globe at 2560, 350px at 1920. Narrower screens keep the window-wide map above; phones, below. */
 @media (min-width:900px){
-  /* Centred on the window, not the content column (which stops at 1240px), so it is half the window wide on any screen. */
-  .map-panel{width:50vw;max-width:none;margin-left:calc(50% - 25vw);margin-right:0}
-  /* Capped so the whole globe fits in the window under the header, the status line and the
-     panel's own title row (about 200px together), with no scrolling. */
-  .map-panel .map-wrap{height:max(320px,min(calc(50vw * .82), calc(100vh - 200px)))}
+  /* Centred on the window, not the content column (which stops at 1240px). */
+  .map-panel{width:max(420px,25vw);max-width:none;margin-left:calc(50% - max(210px,12.5vw));margin-right:0}
+  /* Capped so the whole globe still fits under the header and the panel's title row. */
+  .map-panel .map-wrap{height:max(320px,min(calc(max(420px,25vw) * .92), calc(100vh - 200px)))}
 }
 /* Full screen: the panel fills the screen, its title row and buttons on top, the map the rest. The
    API's full screen and the fallback overlay (fixed, over everything) look the same. */

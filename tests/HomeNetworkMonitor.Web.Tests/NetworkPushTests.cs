@@ -228,6 +228,72 @@ public class NetworkPushTests : IDisposable
         }
     }
 
+    [Fact]
+    public async Task First_seen_is_homes_value_and_never_the_snapshot_time()
+    {
+        // The bug: an online device with no traffic rollup in the last 30 days (a printer, an idle
+        // phone) got first_seen = the snapshot's time, so the New & returning card called it new,
+        // "first seen 13s ago", on every refresh. Home now sends its inventory's first sighting.
+        var (app, address) = await StartAsync(db);
+        try
+        {
+            using var client = new HttpClient { BaseAddress = new Uri(address) };
+            var now = DateTimeOffset.UtcNow;
+            var yesterday = now.AddHours(-29).ToUnixTimeSeconds();
+            var lastMonth = now.AddDays(-40).ToUnixTimeSeconds();
+            var anHourAgo = now.AddHours(-1).ToUnixTimeSeconds();
+            PushDevice Online(string key, string name, long? firstSeen, long up = 0) => new()
+            {
+                DeviceKey = key, Name = name, UpBytes = up, DownBytes = 0, Flows = 0, Remotes = 0, Online = true, RateBps = 0, FirstSeen = firstSeen,
+            };
+            var snapshot = new SnapshotPush
+            {
+                TakenAt = now,
+                WindowSeconds = 30,
+                Router = "peplink",
+                Totals = new SnapshotTotals { UpBytes = 0, DownBytes = 0, Flows = 0, Devices = 4, Remotes = 0, Blocked = 0 },
+                Router_ = new SnapshotRouter { Ok = true },
+                Devices =
+                [
+                    Online("1111111111111111", "quiet printer", yesterday),
+                    Online("2222222222222222", "older home build", null),
+                    Online("3333333333333333", "new phone", anHourAgo),
+                    Online("4444444444444444", "busy laptop", lastMonth),
+                ],
+                RouterOk = true,
+            };
+            // The laptop moved traffic ten minutes ago; its rollup is not its first sighting.
+            var rollup = new RollupPush
+            {
+                WindowStart = now.AddMinutes(-10),
+                WindowSeconds = 300,
+                Totals = new SnapshotTotals { UpBytes = 5, DownBytes = 50, Flows = 4, Devices = 1, Remotes = 1, Blocked = 0 },
+                Devices = [new PushDevice { DeviceKey = "4444444444444444", Name = "busy laptop", UpBytes = 5, DownBytes = 50, Flows = 4, Remotes = 1 }],
+            };
+            Assert.Equal(HttpStatusCode.OK, (await client.PostAsync(NetworkPushController.PushPath, Envelope(PushKinds.Snapshot, PushPayloadJson.Write(snapshot), PrivateKeyPem))).StatusCode);
+            Assert.Equal(HttpStatusCode.OK, (await client.PostAsync(NetworkPushController.PushPath, Envelope(PushKinds.Rollup, PushPayloadJson.Write(rollup), PrivateKeyPem))).StatusCode);
+
+            var controller = new NetworkLiveController(db, new HomeNetworkMonitor.Web.Services.SiteSettings(db, TimeProvider.System))
+            {
+                ControllerContext = new Microsoft.AspNetCore.Mvc.ControllerContext { HttpContext = new Microsoft.AspNetCore.Http.DefaultHttpContext() },
+            };
+            var result = Assert.IsType<Microsoft.AspNetCore.Mvc.JsonResult>(await controller.DashboardStats("1h", CancellationToken.None));
+            using var doc = JsonDocument.Parse(JsonSerializer.Serialize(result.Value, (JsonSerializerOptions?)result.SerializerSettings));
+            var firstSeen = doc.RootElement.GetProperty("inventory").EnumerateArray().ToDictionary(
+                d => d.GetProperty("name").GetString()!,
+                d => d.TryGetProperty("first_seen", out var v) && v.ValueKind == JsonValueKind.Number ? v.GetInt64() : (long?)null);
+
+            Assert.Equal(yesterday, firstSeen["quiet printer"]);
+            Assert.Null(firstSeen["older home build"]); // unknown, not "now"
+            Assert.Equal(anHourAgo, firstSeen["new phone"]);
+            Assert.Equal(lastMonth, firstSeen["busy laptop"]); // home's value beats the rollup's
+        }
+        finally
+        {
+            await app.StopAsync();
+        }
+    }
+
     [Theory]
     [InlineData(NetworkPushController.PushPath)]
     [InlineData(NetworkPushController.LegacyPushPath)]

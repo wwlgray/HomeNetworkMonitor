@@ -156,6 +156,7 @@ public class HnmDbContext(DbContextOptions<HnmDbContext> options) : DbContext(op
             entity.Property(e => e.Tags).HasColumnName("Tags").HasColumnType("nvarchar(400)").HasMaxLength(400);
             entity.Property(e => e.RateBps).HasColumnName("RateBps").HasColumnType("float");
             entity.Property(e => e.ConnType).HasColumnName("ConnType").HasColumnType("varchar(20)").HasMaxLength(20).IsUnicode(false);
+            entity.Property(e => e.FirstSeenUnix).HasColumnName("FirstSeenUnix").HasColumnType("bigint");
         });
 
         modelBuilder.Entity<NetworkSnapshotOrg>(entity =>

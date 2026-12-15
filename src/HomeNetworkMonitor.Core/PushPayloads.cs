@@ -298,6 +298,12 @@ public sealed record PushDevice
     /// of online devices only.</summary>
     [JsonPropertyName("conn_type")]
     public string? ConnType { get; init; }
+
+    /// <summary>When home's inventory first saw the device, unix seconds. Snapshot rows only. The
+    /// site has no other true first sighting: its rollups only reach back 30 days and only hold
+    /// devices that moved traffic, so a quiet device would otherwise look brand new.</summary>
+    [JsonPropertyName("first_seen")]
+    public long? FirstSeen { get; init; }
 }
 
 /// <summary>

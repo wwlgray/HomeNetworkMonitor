@@ -231,13 +231,13 @@
     // (the panel's title says last 30 days, but a month of staggered first sightings would just
     // be the whole inventory), devices whose last sighting is 1-7 days ago after a first sighting
     // more than 7 days ago are "returning". The timestamps are unix seconds, so they are compared
-    // as numbers, not Dates.
+    // as numbers, not Dates. A device whose first sighting is unknown (null) is neither.
     const inv = tr.inventory || [];
     const now = Date.now() / 1000;
-    const news = inv.filter(d => now - d.first_seen <= 86400).slice(0, 6);
+    const news = inv.filter(d => d.first_seen && now - d.first_seen <= 86400).slice(0, 6);
     const returning = inv.filter(d => {
       const age = now - d.last_seen;
-      return age > 86400 && age < 7 * 86400 && d.first_seen < now - 7 * 86400;
+      return d.first_seen && d.last_seen && age > 86400 && age < 7 * 86400 && d.first_seen < now - 7 * 86400;
     }).slice(0, 6);
     let html = "";
     for (const d of news) html += barRow(esc(d.name || "Unknown device"), "new", 1, 1, "green", `first seen ${ago(d.first_seen)}`, { key: d.device_key, name: d.name });

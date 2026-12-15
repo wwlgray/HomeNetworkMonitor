@@ -32,8 +32,9 @@ public sealed partial class SchemaScriptTests
         var first = await SchemaScripts.ApplyAsync(db, DatabaseProvider.Sqlite, folder);
         var second = await SchemaScripts.ApplyAsync(db, DatabaseProvider.Sqlite, folder);
 
-        Assert.Equal(first, second);
-        Assert.Equal(["001_CreateSiteTables", "002_CreateNetworkTables"], await Strings(db, "SELECT Script FROM SiteSchemaScript ORDER BY Script"));
+        Assert.Equal(["001_CreateSiteTables.sql", "002_CreateNetworkTables.sql", "003_AddDeviceFirstSeen.sql"], first);
+        Assert.Empty(second); // recorded scripts are skipped: 003's ADD COLUMN would fail a second time
+        Assert.Equal(first.Select(Path.GetFileNameWithoutExtension), await Strings(db, "SELECT Script FROM SiteSchemaScript ORDER BY Script"));
         var tables = await Strings(db, "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name");
         Assert.Equal(SqlServerTables().Keys.Order(StringComparer.Ordinal), tables);
     }
@@ -87,6 +88,9 @@ public sealed partial class SchemaScriptTests
                     .ToList();
                 tables[create.Groups["table"].Value] = columns;
             }
+            // Later scripts add columns to tables an earlier one made.
+            foreach (Match add in AddColumn().Matches(File.ReadAllText(file)))
+                tables[add.Groups["table"].Value].Add(add.Groups["name"].Value);
         }
         Assert.NotEmpty(tables);
         return tables;
@@ -114,4 +118,7 @@ public sealed partial class SchemaScriptTests
 
     [GeneratedRegex(@"^\s{8}\[(?<name>\w+)\] ")]
     private static partial Regex ColumnLine();
+
+    [GeneratedRegex(@"ALTER TABLE \[dbo\]\.\[(?<table>\w+)\] ADD \[(?<name>\w+)\] ")]
+    private static partial Regex AddColumn();
 }

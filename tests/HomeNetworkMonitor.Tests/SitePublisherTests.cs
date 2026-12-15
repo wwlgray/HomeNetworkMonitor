@@ -268,6 +268,26 @@ public class SitePublisherTests : IDisposable
     }
 
     [Fact]
+    public void Every_snapshot_device_row_carries_the_inventorys_first_sighting()
+    {
+        // The site's New & returning card reads first_seen. It cannot work it out itself: its
+        // rollups reach back 30 days and only hold devices that moved traffic, so a quiet device
+        // looked new on every refresh. Home sends its inventory's value on every keyed row.
+        Seed();
+        using var publisher = Publisher();
+        var snapshot = publisher.BuildSnapshot(_demo.SeededAt);
+
+        var byKey = _store.Devices().Where(d => !Store.IsLegacyDeviceKey(d.Mac))
+            .ToDictionary(d => DeviceKeys.For(_store, d.Mac), d => d.FirstSeen.ToUnixTimeSeconds());
+        var keyed = snapshot.Devices.Where(d => byKey.ContainsKey(d.DeviceKey)).ToList();
+        Assert.NotEmpty(keyed);
+        Assert.All(keyed, d => Assert.Equal(byKey[d.DeviceKey], d.FirstSeen));
+        // Days-old devices are not sent as fresh: the demo seeds some first seen weeks ago.
+        Assert.Contains(keyed, d => d.FirstSeen < _demo.SeededAt.AddDays(-2).ToUnixTimeSeconds());
+        Assert.Contains("\"first_seen\":", PushPayloadJson.Write(snapshot));
+    }
+
+    [Fact]
     public void A_default_snapshot_carries_companies_map_points_services_and_hosts_at_any_second()
     {
         // The site's map and panels drew nothing: the 30-second window missed the minute-stamped

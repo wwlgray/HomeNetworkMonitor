@@ -219,6 +219,7 @@ public sealed class NetworkPushController(HnmDbContext db, SiteSettings settings
                 Tags = d.Tags is { Count: > 0 } ? Truncate(string.Join(",", d.Tags), 400) : null,
                 RateBps = d.RateBps,
                 ConnType = Truncate(d.ConnType, 20),
+                FirstSeenUnix = d.FirstSeen is > 0 ? d.FirstSeen : null,
             })],
             Orgs = [.. push.Orgs.Select(o => new NetworkSnapshotOrg
             {
