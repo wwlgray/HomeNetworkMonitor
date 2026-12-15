@@ -409,6 +409,29 @@ public sealed class DemoData : IDisposable
         return (End("local", -59 - offset, -89, 560000, 1000), End("remote", -58 - offset, -90, 640000, radio == "b" ? 100 : 1000));
     }
 
+    /// <summary>The demo radios' details for the PTP Link cards: invented model, firmware and
+    /// counters; documentation-range MACs (02:00:5E is the documentation OUI).</summary>
+    public static Core.RadioInfo LinkInfo(string radio, long t)
+    {
+        var n = radio == "a" ? 1 : 2;
+        var busy = 0.5 + 0.5 * Math.Sin((t % 86400) / 86400.0 * 2 * Math.PI - 1.2);
+        Core.RadioEndInfo End(bool local) => new()
+        {
+            Model = "Demo PTP 5AC", Firmware = local ? "v8.7.18" : "WA.ar934x.v8.7.18",
+            NetworkMode = local ? "bridge" : null, WirelessMode = local ? "ap-ptp" : "sta-ptp",
+            TxPowerDbm = local ? 14 : null, CinrDb = local ? 31 : 30,
+            CpuPercent = local ? Math.Round(8 + 6 * busy, 1) : null,
+            TxBytes = 5_000_000_000L + t % 1_000_000 * 1000, RxBytes = 200_000_000_000L + t % 1_000_000 * 40_000,
+            CableLengthM = local ? 18 : 14,
+            Mac = $"02:00:5E:10:0{n}:{(local ? "A2" : "B2")}",
+        };
+        return new Core.RadioInfo
+        {
+            Radio = radio, T = t, Ssid = $"DemoLink-{radio.ToUpperInvariant()}",
+            AirtimePercent = Math.Round(10 + 40 * busy, 1), Local = End(true), Remote = End(false),
+        };
+    }
+
     /// <summary>Thirty days of link history for both demo radios, every ten minutes.</summary>
     public void SeedLink(DateTimeOffset now)
     {

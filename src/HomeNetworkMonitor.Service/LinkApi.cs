@@ -1,3 +1,4 @@
+using HomeNetworkMonitor.Core;
 using HomeNetworkMonitor.Database;
 
 namespace HomeNetworkMonitor.Service;
@@ -28,7 +29,8 @@ public static class LinkApi
 
     public sealed record RadioView(
         string Id, string Label, bool Ok, string? Source, string? Error, bool CertificateChanged, long? LastOk,
-        IReadOnlyList<EndView> Latest, IReadOnlyDictionary<string, IReadOnlyList<PointView>> Series);
+        IReadOnlyList<EndView> Latest, IReadOnlyDictionary<string, IReadOnlyList<PointView>> Series,
+        RadioInfo? Info = null, bool MacReveal = false);
 
     public sealed record LinkPayload(string Window, int Bucket, bool Configured, IReadOnlyList<RadioView> Radios);
 
@@ -63,10 +65,19 @@ public static class LinkApi
                 {
                     ["local"] = bucket == 0 ? LiveSeries(poller, radio, "local", since) : Series(store, radio, "local", since, bucket),
                     ["remote"] = bucket == 0 ? LiveSeries(poller, radio, "remote", since) : Series(store, radio, "remote", since, bucket),
-                }));
+                },
+                // The details without the MACs: the eye asks /api/link/reveal for one at a time.
+                poller.InfoOf(radio)?.WithoutMacs(),
+                poller.InfoOf(radio) is { } info && (info.Local?.Mac is not null || info.Remote?.Mac is not null)));
         }
         return new LinkPayload(name, bucket, radios.Count > 0, radios);
     }
+
+    /// <summary>The PTP Link tab's eye: one radio end's wireless MAC, or null.</summary>
+    public static string? RevealMac(RadioPoller poller, string? radio, string? end) =>
+        radio is null || !RadioPoller.Radios.Contains(radio) ? null
+        : end == "local" ? poller.InfoOf(radio)?.Local?.Mac
+        : end == "remote" ? poller.InfoOf(radio)?.Remote?.Mac : null;
 
     private static IReadOnlyList<PointView> LiveSeries(RadioPoller poller, string radio, string end, long since) =>
         [.. poller.Live(radio, end, since).Select(s => new PointView(s.T, s.SignalDbm, s.NoiseDbm, s.CapacityKbps, s.RxKbps, s.TxKbps))];

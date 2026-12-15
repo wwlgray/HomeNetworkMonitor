@@ -496,6 +496,20 @@
   }
 
   document.querySelectorAll(".tab").forEach(t => t.addEventListener("click", () => setTab(t.dataset.tab)));
+
+  // A link like #health or #link opens that tab (the rules are in tabs.js: #link, #ptp and
+  // #ptp-link all open PTP Link; #settings… is settings.js's). A tab that shows itself only once
+  // its data loads (PTP Link) is tried again for a few seconds.
+  function openFromHash(tries = 0) {
+    const name = window.HNMTabs ? HNMTabs.fromHash(location.hash) : null;
+    if (!name) return;
+    const tab = document.querySelector(`.tab[data-tab="${CSS.escape(name)}"]`);
+    if (!tab) return;
+    if (tab.hidden) { if (tries < 16) setTimeout(() => openFromHash(tries + 1), 500); return; }
+    if (!tab.classList.contains("on")) setTab(name);
+  }
+  window.addEventListener("hashchange", () => openFromHash());
+  openFromHash();
   document.querySelectorAll("#windows button").forEach(b => b.addEventListener("click", () => {
     document.querySelectorAll("#windows button").forEach(x => x.classList.toggle("on", x === b));
     S.window = b.dataset.w;

@@ -561,6 +561,10 @@ public sealed class SitePublisher : IDisposable
                 TxRate = s.TxRate, RxRate = s.RxRate, FrequencyMhz = s.FrequencyMhz,
                 ChannelMhz = s.ChannelMhz, DistanceM = s.DistanceM, UptimeS = s.UptimeS, EthMbps = s.EthMbps,
             })],
+            // The radios' details for the PTP Link cards, never with a MAC.
+            Info = _radios is { } radios
+                ? [.. RadioPoller.Radios.Select(radios.InfoOf).OfType<RadioInfo>().Select(i => i.WithoutMacs())]
+                : [],
         };
     }
 

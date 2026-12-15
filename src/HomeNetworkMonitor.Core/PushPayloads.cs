@@ -506,6 +506,51 @@ public sealed record LinkPush
     /// history.</summary>
     [JsonPropertyName("live")]
     public bool Live { get; init; }
+
+    /// <summary>Each radio's latest identity and housekeeping (model, firmware, modes, CPU, bytes):
+    /// the PTP Link tab's cards and details. Sent without MACs. Kept in memory by the site.</summary>
+    [JsonPropertyName("info")]
+    public IReadOnlyList<RadioInfo> Info { get; init; } = [];
+}
+
+/// <summary>
+/// One radio link's details from airOS's status.cgi, as the radio reports them: what it is, how it
+/// is set up and how busy it is. Read with every status.cgi poll, never stored; null where the
+/// radio gave nothing. <see cref="RadioEndInfo.Mac"/> stays at home (the site never gets one).
+/// </summary>
+public sealed record RadioInfo
+{
+    [JsonPropertyName("radio")] public required string Radio { get; init; }
+    [JsonPropertyName("t")] public long T { get; init; }
+    [JsonPropertyName("ssid")] public string? Ssid { get; init; }
+    /// <summary>Share of the air time in use, percent (airOS's polling.use).</summary>
+    [JsonPropertyName("airtime_percent")] public double? AirtimePercent { get; init; }
+    [JsonPropertyName("local")] public RadioEndInfo? Local { get; init; }
+    [JsonPropertyName("remote")] public RadioEndInfo? Remote { get; init; }
+
+    /// <summary>The same details without the MACs: what may leave the house.</summary>
+    public RadioInfo WithoutMacs() => this with
+    {
+        Local = Local is null ? null : Local with { Mac = null },
+        Remote = Remote is null ? null : Remote with { Mac = null },
+    };
+}
+
+public sealed record RadioEndInfo
+{
+    [JsonPropertyName("model")] public string? Model { get; init; }
+    [JsonPropertyName("firmware")] public string? Firmware { get; init; }
+    [JsonPropertyName("network_mode")] public string? NetworkMode { get; init; }
+    [JsonPropertyName("wireless_mode")] public string? WirelessMode { get; init; }
+    [JsonPropertyName("tx_power_dbm")] public double? TxPowerDbm { get; init; }
+    /// <summary>What this end receives: carrier to interference plus noise, dB.</summary>
+    [JsonPropertyName("cinr_db")] public double? CinrDb { get; init; }
+    [JsonPropertyName("cpu_percent")] public double? CpuPercent { get; init; }
+    [JsonPropertyName("tx_bytes")] public long? TxBytes { get; init; }
+    [JsonPropertyName("rx_bytes")] public long? RxBytes { get; init; }
+    [JsonPropertyName("cable_m")] public int? CableLengthM { get; init; }
+    /// <summary>The wireless MAC. Home only, behind the reveal eye; never pushed.</summary>
+    [JsonPropertyName("mac")] public string? Mac { get; init; }
 }
 
 public sealed record LinkEnd

@@ -75,8 +75,10 @@
       if (!g) groups.push(g = { name: s.group, items: [] });
       g.items.push(s);
     }
-    const nav = groups.length > 1 || data.account
-      ? `<nav class="set-nav">${groups.map(g => `<a href="#settings-${slug(g.name)}">${esc(g.name)}</a>`).join("")}${data.account ? `<a href="#settings-account">Account</a>` : ""}</nav>`
+    // Real tabs: one card at a time. The sign-in card (password, passkeys) is the Security tab.
+    tabs = [...groups.map(g => ({ key: slug(g.name), name: g.name })), ...(data.account ? [{ key: "security", name: "Security" }] : [])];
+    const nav = tabs.length > 1
+      ? `<nav class="set-nav" role="tablist" aria-label="Settings">${tabs.map(x => `<button type="button" role="tab" data-set="${x.key}">${esc(x.name)}</button>`).join("")}</nav>`
       : "";
     body().innerHTML = `
       ${nav}
@@ -107,6 +109,29 @@
     }));
     $("#set-form").addEventListener("change", applyDepends);
     applyDepends();
+    document.querySelectorAll(".set-nav [data-set]").forEach(b => b.addEventListener("click", () => {
+      HNMTabs.remember(TAB_KEY, b.dataset.set);
+      showSection(b.dataset.set);
+    }));
+    showSection(HNMTabs.pick(null, HNMTabs.recall(TAB_KEY), tabs.map(x => x.key)));
+  }
+
+  const TAB_KEY = "hnm-settings-tab";
+  let tabs = [];
+  // Shows one card: a settings group, or Security (the account card, which has its own forms - the
+  // shared Save button is for the groups, so it hides there).
+  function showSection(key) {
+    if (!tabs.length) return;
+    key = HNMTabs.pick(key, null, tabs.map(x => x.key));
+    document.querySelectorAll(".set-nav [data-set]").forEach(b => {
+      b.classList.toggle("on", b.dataset.set === key);
+      b.setAttribute("aria-selected", b.dataset.set === key);
+    });
+    document.querySelectorAll("#set-form .set-group").forEach(g => { g.hidden = tabs.length > 1 && g.id !== `group-${key}`; });
+    const actions = document.querySelector("#set-form .set-actions");
+    if (actions) actions.hidden = key === "security";
+    const account = $("#set-account");
+    if (account) account.hidden = tabs.length > 1 && key !== "security";
   }
 
   // A row that depends on a choice ("peplink") shows only while that choice is picked - when the
@@ -187,7 +212,7 @@
     const keys = a.passkeys || [];
     box.innerHTML = `
       <section class="panel set-group" id="group-account">
-        <div class="panel-head"><h2>Account</h2><span class="panel-sub">${esc(a.user_name)}</span></div>
+        <div class="panel-head"><h2>Security</h2><span class="panel-sub">${esc(a.user_name)}</span></div>
         <form id="acct-password" class="set-sub" autocomplete="on">
           <h3>Password</h3>
           <input type="text" name="username" autocomplete="username" value="${esc(a.user_name)}" hidden>
@@ -266,14 +291,17 @@
   }
 
   // ------------------------------------------------------------------ the tab and deep links
-  // #settings opens the tab; #settings-health (or any group) opens it at that group. The Health
-  // tab links here when it has no key machines.
+  // #settings opens the tab; #settings-health (or any group) opens it on that group's tab
+  // (#settings-account, the old name, opens Security). The Health tab links here when it has no
+  // key machines.
   function wantsSettings() { return location.hash.startsWith("#settings"); }
   function jumpToGroup() {
     const m = location.hash.match(/^#settings-(.+)$/);
     if (!m) return;
-    const target = document.getElementById(`group-${m[1]}`);
-    if (target) target.scrollIntoView({ block: "start", behavior: "smooth" });
+    const key = m[1] === "account" ? "security" : m[1];
+    if (!tabs.some(x => x.key === key)) return;
+    HNMTabs.remember(TAB_KEY, key);
+    showSection(key);
   }
   function openFromHash() {
     if (!wantsSettings()) return;

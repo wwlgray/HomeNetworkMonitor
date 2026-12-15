@@ -237,6 +237,7 @@ if (demoMode)
     builder.Services.AddSingleton(demo);
     routerPoller.UseFake(() => demo.Poll());
     radioPoller.UseFake(DemoData.LinkReading);
+    radioPoller.UseFakeInfo(DemoData.LinkInfo);
     if (store.LatestRadioSamples().Count == 0) demo.SeedLink(DateTimeOffset.UtcNow);
     demo.SeedDeviceRates(DateTimeOffset.UtcNow);
     DemoHealth.SeedSettings(store);
@@ -571,6 +572,13 @@ app.MapGet("/api/link", (Store store, RadioPoller radios, string? window, string
         {
             PropertyNamingPolicy = System.Text.Json.JsonNamingPolicy.SnakeCaseLower,
         });
+}).RequireAuthorization();
+
+// The PTP Link tab's eye: one radio end's wireless MAC per click, never in /api/link itself.
+app.MapGet("/api/link/reveal", (HttpContext context, RadioPoller radios, string? radio, string? end) =>
+{
+    context.Response.Headers.CacheControl = "no-store";
+    return LinkApi.RevealMac(radios, radio, end) is { } mac ? Results.Json(new { radio, end, value = mac }) : Results.NotFound();
 }).RequireAuthorization();
 
 app.MapGet("/api/devices/ips", (Store store, HttpContext context) =>

@@ -556,6 +556,9 @@ public sealed class NetworkLiveController(HnmDbContext db, SiteSettings settings
                 last_ok = (long?)newest,
                 latest = ends.Select(View).ToList(),
                 series = new Dictionary<string, object> { ["local"] = Series(radio, "local"), ["remote"] = Series(radio, "remote") },
+                // The PTP Link cards' details, as home last sent them; never a MAC on the site.
+                info = NetworkLinkLive.InfoOf(radio),
+                mac_reveal = false,
             };
         }).ToList();
 

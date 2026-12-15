@@ -347,8 +347,29 @@ public sealed class DemoNetwork
             certificate_changed = false, last_ok = (long?)now,
             latest = new[] { View(Reading(radio, "local", now)), View(Reading(radio, "remote", now)) },
             series = new Dictionary<string, object> { ["local"] = Series(radio, "local"), ["remote"] = Series(radio, "remote") },
+            info = Info(radio, now),
+            mac_reveal = false,
         }).ToList();
         return new { window = name, bucket, configured = true, radios };
+
+        // Invented details for the PTP Link cards. No MAC, as on the real site.
+        static RadioInfo Info(string radio, long t)
+        {
+            var busy = 0.5 + 0.5 * Math.Sin(t % 86400 / 86400.0 * 2 * Math.PI);
+            RadioEndInfo End(bool local) => new()
+            {
+                Model = "Demo PTP 5AC", Firmware = local ? "v8.7.18" : "WA.ar934x.v8.7.18",
+                NetworkMode = local ? "bridge" : null, WirelessMode = local ? "ap-ptp" : "sta-ptp",
+                TxPowerDbm = local ? 14 : null, CinrDb = local ? 32 : 30, CpuPercent = local ? Math.Round(9 + 8 * busy, 1) : null,
+                TxBytes = 28_000_000_000L + t % 86400 * 9_000, RxBytes = 66_000_000_000L + t % 86400 * 40_000,
+                CableLengthM = local ? 41 : 12,
+            };
+            return new RadioInfo
+            {
+                Radio = radio, T = t, Ssid = $"DemoLink-{radio.ToUpperInvariant()}",
+                AirtimePercent = Math.Round(4 + 20 * busy, 1), Local = End(true), Remote = End(false),
+            };
+        }
     }
 
     // ---------------------------------------------------------------- health

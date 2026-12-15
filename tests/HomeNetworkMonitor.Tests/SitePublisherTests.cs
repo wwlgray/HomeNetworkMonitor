@@ -1072,6 +1072,7 @@ public class SitePublisherTests : IDisposable
         _store.SetSetting(SettingsStore.SiteUrlKey, "https://example.com");
         using var radios = new RadioPoller(_store);
         radios.UseFake(DemoData.LinkReading);
+        radios.UseFakeInfo(DemoData.LinkInfo); // the details carry MACs at home
         await radios.PollOnceAsync(DateTimeOffset.UtcNow, CancellationToken.None);
         using var publisher = SeededPublisher();
         publisher.UseRadios(radios);
@@ -1089,6 +1090,10 @@ public class SitePublisherTests : IDisposable
         Assert.Equal(4, sent.Ends.Count); // both radios, both ends
         Assert.True(radios.Viewed);       // the poller is kept at its fast rate meanwhile
         Assert.DoesNotMatch(@"(?i)([0-9a-f]{2}:){5}[0-9a-f]{2}", live.Body);
+        // The radios' details ride along for the PTP Link cards - without the MACs home holds.
+        Assert.Equal(["a", "b"], sent.Info.Select(i => i.Radio));
+        Assert.All(sent.Info, i => { Assert.NotNull(i.Local!.Model); Assert.Null(i.Local.Mac); Assert.Null(i.Remote!.Mac); });
+        Assert.NotNull(radios.InfoOf("a")!.Local!.Mac);
 
         // The viewer leaves: the next answer says so, and the live pushes stop.
         viewer = false;

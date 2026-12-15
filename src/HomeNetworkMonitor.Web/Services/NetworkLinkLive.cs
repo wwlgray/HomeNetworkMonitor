@@ -56,9 +56,24 @@ public static class NetworkLinkLive
             return Readings.TryGetValue((radio, end), out var list) ? [.. list.Where(e => e.T >= since)] : [];
     }
 
+    private static readonly Dictionary<string, RadioInfo> Info = [];
+
+    /// <summary>Keeps each radio's newest details (model, firmware, modes, CPU, bytes) for the PTP
+    /// Link cards. Memory only: after a restart the cards fill in again with home's next link push.
+    /// Any MAC is dropped here too, whatever home sent.</summary>
+    public static void AddInfo(IEnumerable<RadioInfo> info)
+    {
+        lock (Gate)
+            foreach (var i in info)
+                if (i.Radio is "a" or "b" && (!Info.TryGetValue(i.Radio, out var had) || had.T <= i.T)) Info[i.Radio] = i.WithoutMacs();
+    }
+
+    /// <summary>A radio's newest details, or null before home has sent any.</summary>
+    public static RadioInfo? InfoOf(string radio) { lock (Gate) return Info.TryGetValue(radio, out var i) ? i : null; }
+
     /// <summary>For the tests: forget everything.</summary>
     public static void Reset()
     {
-        lock (Gate) { _viewedUntil = default; Readings.Clear(); }
+        lock (Gate) { _viewedUntil = default; Readings.Clear(); Info.Clear(); }
     }
 }

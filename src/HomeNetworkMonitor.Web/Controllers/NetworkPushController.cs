@@ -452,6 +452,8 @@ public sealed class NetworkPushController(HnmDbContext db, SiteSettings settings
             .Where(e => e.Radio is "a" or "b" && e.End is "local" or "remote" && e.T > 0)
             .GroupBy(e => (e.Radio, e.End, e.T)).Select(g => g.Last())
             .ToList();
+        // The radios' details ride along: memory only, for the PTP Link cards.
+        HomeNetworkMonitor.Web.Services.NetworkLinkLive.AddInfo(push.Info);
         // A near-live reading (someone is watching the Link tab) is a view, not history: it is
         // kept in memory for the Live chart, and the five-minute pushes stay the record.
         if (push.Live)

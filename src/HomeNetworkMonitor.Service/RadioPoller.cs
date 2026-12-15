@@ -1,3 +1,4 @@
+using HomeNetworkMonitor.Core;
 using System.Text.Json;
 using HomeNetworkMonitor.Database;
 using HomeNetworkMonitor.Ingest;
@@ -93,6 +94,19 @@ public sealed class RadioPoller : IDisposable
     /// <summary>Demo mode: both radios read from the generator instead of the network.</summary>
     public void UseFake(Func<string, long, (RadioSample Local, RadioSample? Remote)> fake) => _fake = fake;
 
+    private Func<string, long, RadioInfo>? _fakeInfo;
+    private readonly Dictionary<string, RadioInfo> _info = [];
+
+    /// <summary>Demo mode: the radios' details (model, firmware, ...) from the generator too.</summary>
+    public void UseFakeInfo(Func<string, long, RadioInfo> info) => _fakeInfo = info;
+
+    private void KeepInfo(RadioInfo info) { lock (_gate) _info[info.Radio] = info; }
+
+    /// <summary>A radio's latest details from status.cgi (model, firmware, modes, CPU, bytes, MACs),
+    /// or null when it has not answered one yet - with SNMP alone, status.cgi is read at most once
+    /// a minute, and only with a login.</summary>
+    public RadioInfo? InfoOf(string radio) { lock (_gate) return _info.TryGetValue(radio, out var i) ? i : null; }
+
     /// <summary>A radio's last poll, for the health page and the link tab.</summary>
     public sealed record RadioStatus(bool Configured, bool Ok, string? Source, string? Error,
         bool CertificateChanged, DateTimeOffset? LastOk);
@@ -158,6 +172,7 @@ public sealed class RadioPoller : IDisposable
             foreach (var radio in Radios)
             {
                 Keep(radio, fake(radio, now.ToUnixTimeSeconds()), now.ToUnixTimeSeconds());
+                if (_fakeInfo is { } info) KeepInfo(info(radio, now.ToUnixTimeSeconds()));
                 lock (_gate) _status[radio] = new RadioStatus(true, true, "demo", null, false, now);
             }
             return;
@@ -190,7 +205,9 @@ public sealed class RadioPoller : IDisposable
                         var client = ClientFor(radio, host, user, password);
                         try
                         {
-                            var http = AirOsStatus.Parse(await client.StatusAsync(cancellation), radio, t);
+                            var json = await client.StatusAsync(cancellation);
+                            var http = AirOsStatus.Parse(json, radio, t);
+                            KeepInfo(AirOsStatus.Info(json, radio, t));
                             SavePin(radio, client.Pin);
                             lock (_gate) _extras[radio] = (now, http.Local, http.Remote);
                         }
@@ -221,7 +238,9 @@ public sealed class RadioPoller : IDisposable
                 var client = ClientFor(radio, host, user, password);
                 try
                 {
-                    var reading = AirOsStatus.Parse(await client.StatusAsync(cancellation), radio, t);
+                    var json = await client.StatusAsync(cancellation);
+                    var reading = AirOsStatus.Parse(json, radio, t);
+                    KeepInfo(AirOsStatus.Info(json, radio, t));
                     SavePin(radio, client.Pin);
                     lock (_gate) _extras[radio] = (now, reading.Local, reading.Remote);
                     Keep(radio, reading, t);

@@ -97,14 +97,26 @@
     if (!box) return;
     if (!data) { box.innerHTML = `<section class="panel"><div class="empty">Loading…</div></section>`; return; }
     if (data.missing || !data.t) { box.innerHTML = `<section class="panel"><div class="empty">No health report from home yet.</div></section>`; return; }
-    const section = (title, sub, body) => `<section class="panel"><div class="panel-head"><h2>${title}</h2><span class="panel-sub">${sub}</span></div>${body}</section>`;
-    box.innerHTML =
-      section("Key machines", HNM.edit ? `checked every 30 s · <a href="#settings-health">Edit in Settings</a>` : "checked every 30 s", machines(data)) +
-      section("Internet", [data.usage_source === "rates" ? "data use from rates (demo)" : "",
-        data.wans.length && data.wans.every(w => w.latency_ms == null) ? "latency and loss not read from the router yet" : ""].filter(Boolean).join(" · "), wans(data)) +
-      section("Failover timeline", "last 7 days", timeline(data)) +
-      section("Tailscale", data.tailscale && data.tailscale.checked ? `read ${clock(data.tailscale.checked)}` : "", tailscale(data));
+    // Four cards, one at a time: a sub-tab per card, and the last one picked is remembered.
+    const cards = [
+      ["machines", "Key machines", HNM.edit ? `checked every 30 s · <a href="#settings-health">Edit in Settings</a>` : "checked every 30 s", machines(data)],
+      ["internet", "Internet", [data.usage_source === "rates" ? "data use from rates (demo)" : "",
+        data.wans.length && data.wans.every(w => w.latency_ms == null) ? "latency and loss not read from the router yet" : ""].filter(Boolean).join(" · "), wans(data)],
+      ["failover", "Failover timeline", "last 7 days", timeline(data)],
+      ["tailscale", "Tailscale", data.tailscale && data.tailscale.checked ? `read ${clock(data.tailscale.checked)}` : "", tailscale(data)],
+    ];
+    const show = HNMTabs.pick(null, HNMTabs.recall(PANE_KEY), cards.map(c => c[0]));
+    box.innerHTML = `<div class="pane-tabs hl-tabs" role="tablist" aria-label="Health">${cards.map(([key, title]) =>
+        `<button class="pane-tab${key === show ? " on" : ""}" type="button" role="tab" data-hl="${key}" aria-selected="${key === show}">${title}</button>`).join("")}</div>` +
+      cards.map(([key, title, sub, body]) =>
+        `<section class="panel" data-hl-pane="${key}" role="tabpanel"${key === show ? "" : " hidden"}><div class="panel-head"><h2>${title}</h2><span class="panel-sub">${sub}</span></div>${body}</section>`).join("");
+    box.querySelectorAll("[data-hl]").forEach(b => b.addEventListener("click", () => {
+      HNMTabs.remember(PANE_KEY, b.dataset.hl);
+      box.querySelectorAll("[data-hl]").forEach(x => { x.classList.toggle("on", x === b); x.setAttribute("aria-selected", x === b); });
+      box.querySelectorAll("[data-hl-pane]").forEach(p => { p.hidden = p.dataset.hlPane !== b.dataset.hl; });
+    }));
   }
+  const PANE_KEY = "hnm-health-pane";
 
   window.addEventListener("hnm-tab", e => {
     visible = e.detail === "health";

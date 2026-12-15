@@ -126,7 +126,9 @@
       proj = d3.geoNaturalEarth1().fitExtent([[8, 10], [W - 8, H - 4]], { type: "FeatureCollection", features: feat50 });
       zoom.translateExtent([[0, 0], [W, H]]).extent([[0, 0], [W, H]]);
     } else {
-      baseScale = Math.min(W, H) / 2.25;
+      // A desktop's globe is about half the page wide (its box is 0.6 of the width tall, so it
+      // fits with the glow); a phone's fills the box as before.
+      baseScale = window.matchMedia("(min-width:900px)").matches ? Math.min(W / 4, H / 2.4) : Math.min(W, H) / 2.25;
       const rot = prevRot || (M.home ? [-M.home.lon - 25, -Math.max(-40, Math.min(40, M.home.lat)) * 0.7, 0] : [70, -20, 0]);
       proj = d3.geoOrthographic().scale(baseScale * M.k).translate([W / 2, H / 2]).clipAngle(90).rotate(rot).precision(0.6);
       zoom.translateExtent([[-Infinity, -Infinity], [Infinity, Infinity]]);

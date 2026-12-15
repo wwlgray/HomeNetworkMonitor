@@ -4,6 +4,7 @@ using System.Net.Security;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text.Json;
+using HomeNetworkMonitor.Core;
 using HomeNetworkMonitor.Database;
 using Lextm.SharpSnmpLib;
 using Lextm.SharpSnmpLib.Messaging;
@@ -69,6 +70,70 @@ public static class AirOsStatus
             UptimeS: Long(remote, "uptime"),
             EthMbps: EthernetSpeed(Get(remote, "ethlist")));
         return (local, remoteSample);
+    }
+
+    /// <summary>
+    /// The link's details for the PTP Link tab: model, firmware, modes, TX power, CINR, CPU, bytes,
+    /// cable length, SSID and air time - only fields airOS 8 names in status.cgi (see the test
+    /// fixture), null where absent. The far end's come from what this radio reports about it, so
+    /// it has fewer (no CPU, network mode or TX power). Both MACs are kept for home's reveal eye.
+    /// </summary>
+    public static RadioInfo Info(JsonElement root, string radio, long t)
+    {
+        var host = Get(root, "host");
+        var wireless = Get(root, "wireless");
+        var sta = Get(wireless, "sta") is { ValueKind: JsonValueKind.Array } list && list.GetArrayLength() > 0
+            ? list[0] : default;
+        var remote = Get(sta, "remote");
+        var airmax = Get(sta, "airmax");
+        var stats = Get(sta, "stats");
+        long? sent = Long(stats, "tx_bytes"), received = Long(stats, "rx_bytes");
+        return new RadioInfo
+        {
+            Radio = radio, T = t,
+            Ssid = Str(wireless, "essid"),
+            AirtimePercent = Num(Get(wireless, "polling"), "use"),
+            Local = new RadioEndInfo
+            {
+                Model = Str(host, "devmodel"), Firmware = Str(host, "fwversion"), NetworkMode = Str(host, "netrole"),
+                WirelessMode = Str(wireless, "mode"), TxPowerDbm = Num(wireless, "txpower"),
+                CinrDb = Num(Get(airmax, "rx"), "cinr"), CpuPercent = Num(host, "cpuload"),
+                TxBytes = sent, RxBytes = received,
+                CableLengthM = CableLength(Get(root, "interfaces")),
+                Mac = Interface(Get(root, "interfaces"), "ath") is { } ath ? Str(ath, "hwaddr") : null,
+            },
+            Remote = remote.ValueKind != JsonValueKind.Object ? null : new RadioEndInfo
+            {
+                Model = Str(remote, "platform"), Firmware = Str(remote, "version"), WirelessMode = Str(remote, "mode"),
+                CinrDb = Num(Get(airmax, "tx"), "cinr"),
+                // The far end sends what this end receives.
+                TxBytes = received, RxBytes = sent,
+                CableLengthM = CableLength(Get(remote, "ethlist")),
+                Mac = Str(sta, "mac"),
+            },
+        };
+    }
+
+    private static JsonElement? Interface(JsonElement interfaces, string prefix)
+    {
+        if (interfaces.ValueKind != JsonValueKind.Array) return null;
+        foreach (var i in interfaces.EnumerateArray())
+            if ((Str(i, "ifname") ?? "").StartsWith(prefix, StringComparison.Ordinal)) return i;
+        return null;
+    }
+
+    /// <summary>The plugged-in Ethernet port's cable length, metres, as the radio measures it.</summary>
+    private static int? CableLength(JsonElement interfaces)
+    {
+        if (interfaces.ValueKind != JsonValueKind.Array) return null;
+        foreach (var i in interfaces.EnumerateArray())
+        {
+            if (!(Str(i, "ifname") ?? "").StartsWith("eth", StringComparison.Ordinal)) continue;
+            var status = Get(i, "status").ValueKind == JsonValueKind.Object ? Get(i, "status") : i;
+            if (Bool(status, "plugged") == false) continue;
+            if (Int(status, "cable_len") is { } length) return length;
+        }
+        return null;
     }
 
     /// <summary>The first wired port's speed: the radio's eth0, plugged in. 100 means a cable or

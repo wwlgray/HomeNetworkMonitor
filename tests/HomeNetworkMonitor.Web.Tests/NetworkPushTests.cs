@@ -588,6 +588,51 @@ public class NetworkPushTests : IDisposable
     }
 
     [Fact]
+    public async Task The_radios_details_ride_with_the_link_push_and_reach_the_PTP_Link_tab_without_a_MAC()
+    {
+        HomeNetworkMonitor.Web.Services.NetworkLinkLive.Reset();
+        var (app, address) = await StartAsync(db);
+        try
+        {
+            using var client = new HttpClient { BaseAddress = new Uri(address) };
+            var t = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+            // Home strips MACs before pushing; a MAC sent anyway must still never reach the page.
+            var push = new LinkPush
+            {
+                Ends = [new LinkEnd { Radio = "a", End = "local", T = t, Source = "airos", SignalDbm = -59, NoiseDbm = -89 }],
+                Info = [new RadioInfo
+                {
+                    Radio = "a", T = t, Ssid = "TestLink", AirtimePercent = 12.5,
+                    Local = new RadioEndInfo { Model = "Test PTP", Firmware = "v8.7.18", CpuPercent = 10.1, Mac = "02:00:5E:10:00:A2" },
+                    Remote = new RadioEndInfo { Model = "Test PTP", WirelessMode = "sta-ptp", Mac = "02:00:5E:10:00:B2" },
+                }],
+            };
+            var response = await client.PostAsync(NetworkPushController.PushPath, Envelope(PushKinds.Link, PushPayloadJson.Write(push), PrivateKeyPem));
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+
+            var controller = new NetworkLiveController(db, new HomeNetworkMonitor.Web.Services.SiteSettings(db, TimeProvider.System))
+            {
+                ControllerContext = new Microsoft.AspNetCore.Mvc.ControllerContext { HttpContext = new Microsoft.AspNetCore.Http.DefaultHttpContext() },
+            };
+            var result = Assert.IsType<Microsoft.AspNetCore.Mvc.JsonResult>(await controller.Link("24h", CancellationToken.None));
+            var json = JsonSerializer.Serialize(result.Value);
+            using var doc = JsonDocument.Parse(json);
+            var radio = doc.RootElement.GetProperty("radios").EnumerateArray().Single();
+            var info = radio.GetProperty("info");
+            Assert.Equal("TestLink", info.GetProperty("ssid").GetString());
+            Assert.Equal("Test PTP", info.GetProperty("local").GetProperty("model").GetString());
+            Assert.Equal("sta-ptp", info.GetProperty("remote").GetProperty("wireless_mode").GetString());
+            Assert.False(radio.GetProperty("mac_reveal").GetBoolean());
+            Assert.DoesNotContain("02:00:5E", json, StringComparison.OrdinalIgnoreCase);
+        }
+        finally
+        {
+            await app.StopAsync();
+            HomeNetworkMonitor.Web.Services.NetworkLinkLive.Reset();
+        }
+    }
+
+    [Fact]
     public async Task A_push_over_the_size_limit_is_a_413_and_one_home_splits_to_fit_is_taken()
     {
         // What the live site answered home's 48-hour backfill: 2.5 MB on the wire, over the
