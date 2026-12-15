@@ -26,7 +26,15 @@ internal static class DashboardConfig
     /// their prefix, the demo's invented home coordinates, the eye button on and device editing on
     /// - the service's own pages sit behind its admin login, so whoever is looking is the admin.
     /// </summary>
-    public static string ForLocalService() =>
+    /// <summary>Home's location from Settings, or null when unset (or unreadable).</summary>
+    public static HomeNetworkMonitor.Core.HomeLocation? HomeOf(HomeNetworkMonitor.Database.Store store) =>
+        HomeNetworkMonitor.Core.HomeLocation.TryParse(store.GetSetting(SettingsStore.HomeLocationKey), out _);
+
+    /// <summary>The runtime config, with the map's home point: the one in Settings, or the demo's
+    /// default spot when none is set (the map behaves as it always did).</summary>
+    public static string ForLocalService(HomeNetworkMonitor.Database.Store? store = null) => ForLocalService(store is null ? null : HomeOf(store));
+
+    public static string ForLocalService(HomeNetworkMonitor.Core.HomeLocation? home) =>
         $$"""
         /* Served by the service. The dashboard front end reads its settings from here.
            Everything in this file is public: no IPs, no MACs, no credentials. */
@@ -34,7 +42,7 @@ internal static class DashboardConfig
         window.HNM.api = "";
         window.HNM.static = "{{StaticPrefix}}";
         window.HNM.edit = true;
-        window.HNM.home = { lat: {{DemoData.Home.Lat.ToString(System.Globalization.CultureInfo.InvariantCulture)}}, lon: {{DemoData.Home.Lon.ToString(System.Globalization.CultureInfo.InvariantCulture)}} };
+        window.HNM.home = { lat: {{(home?.Lat ?? DemoData.Home.Lat).ToString(System.Globalization.CultureInfo.InvariantCulture)}}, lon: {{(home?.Lon ?? DemoData.Home.Lon).ToString(System.Globalization.CultureInfo.InvariantCulture)}} };
         window.HNM.admin = true;
         window.HNM.history = false;
 

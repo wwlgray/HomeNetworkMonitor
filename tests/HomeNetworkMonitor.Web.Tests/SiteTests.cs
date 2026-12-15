@@ -390,6 +390,75 @@ public sealed partial class SiteTests : IDisposable
         Assert.Equal(HttpStatusCode.OK, push.StatusCode);
     }
 
+    [Fact]
+    public async Task Home_location_round_trips_from_a_push_to_the_map_and_never_reaches_a_public_page()
+    {
+        var site = Site();
+        await CreateAdminAsync(site);
+        var (privatePem, publicPem) = HomeNetworkMonitor.Core.PushSigner.GenerateKeyPair();
+        using (var scope = site.Services.CreateScope())
+            await scope.ServiceProvider.GetRequiredService<HomePushKey>().SaveAsync(HomePushKey.Validate(publicPem), "test");
+        var client = Client(site);
+        await SignInAsync(client);
+        async Task Push(HomeNetworkMonitor.Core.HomeLocation? home)
+        {
+            var snapshot = new HomeNetworkMonitor.Core.SnapshotPush
+            {
+                TakenAt = DateTimeOffset.UtcNow, WindowSeconds = 30, Router = "peplink", RouterOk = true,
+                Totals = new HomeNetworkMonitor.Core.SnapshotTotals { UpBytes = 1, DownBytes = 2, Flows = 1, Devices = 0, Remotes = 0, Blocked = 0 },
+                Router_ = new HomeNetworkMonitor.Core.SnapshotRouter { Ok = true },
+                Home = home,
+            };
+            var response = await Client(site).PostAsync("/network/push",
+                NetworkPushTests.Envelope(HomeNetworkMonitor.Core.PushKinds.Snapshot, HomeNetworkMonitor.Core.PushPayloadJson.Write(snapshot), privatePem));
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        }
+        async Task<JsonElement> Item()
+        {
+            var settings = await client.GetFromJsonAsync<JsonElement>("/network/api/settings");
+            return settings.GetProperty("items").EnumerateArray().Single(i => i.GetProperty("key").GetString() == SiteSettings.HomeLocationKey);
+        }
+        async Task<HttpResponseMessage> Save(string value)
+        {
+            var token = (await client.GetFromJsonAsync<JsonElement>("/network/api/settings")).GetProperty("csrf").GetProperty("token").GetString();
+            return await client.SendAsync(new HttpRequestMessage(HttpMethod.Post, "/network/api/settings")
+            {
+                Content = JsonContent.Create(new { values = new Dictionary<string, string> { [SiteSettings.HomeLocationKey] = value } }),
+                Headers = { { "X-CSRF-TOKEN", token } },
+            });
+        }
+
+        // Nothing yet: editable here, the map keeps its default spot, and a bad pair is refused.
+        Assert.Equal("text", (await Item()).GetProperty("kind").GetString());
+        Assert.DoesNotContain("name=\"hnm-home\"", await client.GetStringAsync("/network"));
+        Assert.Equal(HttpStatusCode.BadRequest, (await Save("95, 10")).StatusCode);
+
+        // Home sends one: it wins, shows read-only, cannot be overwritten here, and reaches the map.
+        await Push(new HomeNetworkMonitor.Core.HomeLocation(44.9712, -93.2633));
+        var item = await Item();
+        Assert.Equal("readonly", item.GetProperty("kind").GetString());
+        Assert.Equal("44.9712, -93.2633", item.GetProperty("value").GetString());
+        var refused = await Save("10, 10");
+        Assert.Equal(HttpStatusCode.BadRequest, refused.StatusCode);
+        Assert.Contains("home sends its own", await refused.Content.ReadAsStringAsync());
+        Assert.Contains("<meta name=\"hnm-home\" content=\"44.9712,-93.2633\">", await client.GetStringAsync("/network"));
+
+        // Never on a public page, and never in the demo.
+        foreach (var page in new[] { "/", "/demo", "/login" })
+        {
+            var html = await Client(site).GetStringAsync(page);
+            Assert.DoesNotContain("44.9712", html);
+            Assert.DoesNotContain("-93.2633", html);
+        }
+        Assert.DoesNotContain("-93.2633", await Client(site).GetStringAsync("/demo/api/stats?window=1h"));
+
+        // Unset at home: the pushed one goes, and the site's own setting is editable and used again.
+        await Push(null);
+        Assert.Equal("text", (await Item()).GetProperty("kind").GetString());
+        Assert.Equal(HttpStatusCode.OK, (await Save("51.5, -0.12")).StatusCode);
+        Assert.Contains("<meta name=\"hnm-home\" content=\"51.5,-0.12\">", await client.GetStringAsync("/network"));
+    }
+
     [Theory]
     [InlineData(SiteSettings.AlertEmailKey, "not an address", "not an email address")]
     [InlineData(SiteSettings.TimeZoneKey, "Mars/Olympus", "not a time zone")]

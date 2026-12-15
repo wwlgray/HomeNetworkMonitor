@@ -8,7 +8,8 @@
   // which the CSP blocks.
   const STATIC = (window.HNM && window.HNM.static) || "";
   const M = {
-    view: (() => { try { return localStorage.getItem("tm.view") || "flat"; } catch { return "flat"; } })(),
+    // The globe for a first visit; a browser that picked Flat or Globe keeps its pick.
+    view: (() => { try { return localStorage.getItem("tm.view") || "globe"; } catch { return "globe"; } })(),
     k: 1, home: null, layer: { points: [], arcs: [], shade: null, labels: [] },
     particles: [], comets: [], lastInteract: 0, dragging: false, hooks: {},
   };
@@ -42,6 +43,7 @@
   M.init = async (svgSel, wrapSel, hooks = {}) => {
     M.hooks = hooks;
     svg = d3.select(svgSel); wrap = document.querySelector(wrapSel);
+    wrap.classList.toggle("globe", M.view === "globe");
     const [t50, t110, iso] = await Promise.all([
       fetch(STATIC + "/vendor/countries-50m.json").then(r => r.json()),
       fetch(STATIC + "/vendor/countries-110m.json").then(r => r.json()),

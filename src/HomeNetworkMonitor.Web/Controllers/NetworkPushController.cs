@@ -254,6 +254,8 @@ public sealed class NetworkPushController(HnmDbContext db, SiteSettings settings
         };
         db.NetworkSnapshots.Add(snapshot);
         await db.SaveChangesAsync(ct);
+        // Home's location for the map's home point: stored when it changed, cleared when unset at home.
+        await SiteHomeLocation.ApplyPushedAsync(db, push.Home, DateTime.UtcNow, ct);
     }
 
     // ---------------------------------------------------------------- rollup / history

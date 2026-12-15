@@ -290,6 +290,8 @@
         onPointClick: p => TMMap.flyTo(p.lon, p.lat),
       });
       S.mapReady = true;
+      // The buttons and the hint follow the view the map started in (the globe, or this browser's pick).
+      setMapButtons(TMMap.view);
       renderMap(S.stats);
     } catch (err) {
       // The map is a panel; the rest of the page works without it. Say why, though - a silent

@@ -535,8 +535,12 @@ app.MapGet("/api/stats", (Store store, DeviceInventory inventory, LiveState live
 // cookie is the gate; the answer is HMAC-signed with a per-run key so it cannot be replayed.
 // The front end's runtime config for this service (static prefix, eye button, editing). Public
 // content - no addresses, no credentials - but only the signed-in page loads it.
-app.MapGet(DashboardConfig.Path, () => Results.Text(DashboardConfig.ForLocalService(), "text/javascript; charset=utf-8"))
-    .RequireAuthorization();
+app.MapGet(DashboardConfig.Path, (HttpContext context, Store store) =>
+{
+    // It carries the home location from Settings, which can change: never cached.
+    context.Response.Headers.CacheControl = "no-store";
+    return Results.Text(DashboardConfig.ForLocalService(store), "text/javascript; charset=utf-8");
+}).RequireAuthorization();
 
 // A device edit from the devices tab: name and tags, the device named by its opaque key. JSON
 // with a custom header the page sets - a cross-site form cannot send either, and a cross-site

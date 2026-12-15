@@ -68,6 +68,8 @@ public sealed class NetworkLiveController(HnmDbContext db, SiteSettings settings
     {
         Response.Headers.CacheControl = "no-cache, no-store";
         ViewData["SiteTitle"] = await settings.GetAsync(SiteSettings.TitleKey, ct);
+        // The map's home point, for this signed-in page only (a meta tag js/site-config.js reads).
+        ViewData["HomeLocation"] = (await SiteHomeLocation.EffectiveAsync(db, ct)).Location;
         return View();
     }
 

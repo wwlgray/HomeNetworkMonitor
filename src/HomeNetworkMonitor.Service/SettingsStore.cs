@@ -19,6 +19,7 @@ public static class SettingsStore
     public const string VerifyTlsKey = "verify_tls";
     public const string RouterSnmpCommunityKey = "router_snmp_community";
     public const string TitleKey = "title";
+    public const string HomeLocationKey = "home_location";
 
     // Themes: what a browser that has not picked one is shown. Each browser's own pick is kept in
     // that browser and wins; these are only the starting point.
@@ -96,6 +97,10 @@ public static class SettingsStore
             Default: "5514"),
         new(TitleKey, "Page title", SettingKind.Text, "Display",
             "Shown in the browser tab and on the login page.", Default: "Home Network Monitor"),
+        new(HomeLocationKey, "Home location", SettingKind.Text, "Display",
+            "Latitude and longitude of home, for the map: where traffic arcs start, where the globe turns to, " +
+            "and the HOME marker. Paste a pair like 39.10, -94.58. A nearby point is enough. It is sent to your " +
+            "website with each push (for its map) and is never shown on a public page. Empty: the map's default spot."),
         new(RadioAHostKey, "Radio A", SettingKind.Text, "Radio link",
             "The first radio's IP address or host name. Leave empty to turn the link tab off."),
         new(RadioBHostKey, "Radio B", SettingKind.Text, "Radio link",
@@ -172,6 +177,8 @@ public static class SettingsStore
                     (!int.TryParse(value, out var port) || port is < 1 or > 65535))
                     throw new SettingException($"{definition.Label}: must be a port number from 1 to 65535.");
                 HealthSettings.Validate(definition.Key, value);
+                if (definition.Key == HomeLocationKey && value.Length > 0)
+                    return (HomeNetworkMonitor.Core.HomeLocation.TryParse(value, out var problem) ?? throw new SettingException($"{definition.Label}: {problem}")).ToString();
                 return value;
             case SettingKind.Lines:
                 value = string.Join("\n", value.Replace("\r\n", "\n").Split('\n').Select(l => l.Trim())).Trim();

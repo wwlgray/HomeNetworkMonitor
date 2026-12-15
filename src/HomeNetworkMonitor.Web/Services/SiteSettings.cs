@@ -31,6 +31,7 @@ public sealed class SiteSettings(HnmDbContext db, TimeProvider clock)
     public const string AlertEmailKey = "alert_email";
     public const string AlertFromNameKey = "alert_from_name";
     public const string TimeZoneKey = "time_zone";
+    public const string HomeLocationKey = "home_location";
     public const string SilentMinutesKey = "alert_silent_minutes";
     public const string PerKeyGapMinutesKey = "alert_repeat_minutes";
     public const string MaxEmailsPerHourKey = "alert_max_emails_per_hour";
@@ -47,6 +48,9 @@ public sealed class SiteSettings(HnmDbContext db, TimeProvider clock)
             Min: 7, Max: 365),
         new(TimeZoneKey, "Time zone", GeneralGroup, SiteSettingKind.Text, "UTC",
             "For times in alert emails. A time zone name such as America/New_York or Europe/London.", Max: 64),
+        new(HomeLocationKey, "Home location", GeneralGroup, SiteSettingKind.Text, "",
+            "Latitude and longitude for the map's home point, e.g. 39.10, -94.58. Only used until home sends its own " +
+            "(home's Settings → Display → Home location); after that, home's wins. Never shown on a public page.", Max: 60),
         new(AlertEmailKey, "Send alerts to", AlertsGroup, SiteSettingKind.Text, "",
             "The address alert emails go to. Empty turns alert email off; the alert history still records every alert. Mail goes out through the server set in the environment (Email__Smtp__*).",
             Max: 254),
@@ -142,6 +146,8 @@ public sealed class SiteSettings(HnmDbContext db, TimeProvider clock)
         if (d.Key == TimeZoneKey && ZoneOrNull(value) is null)
             throw new SiteSettingException($"{d.Label}: '{value}' is not a time zone this server knows (try America/New_York).");
         if (d.Key == TitleKey && value.Length == 0) return d.Default;
+        if (d.Key == HomeLocationKey && value.Length > 0)
+            return (HomeNetworkMonitor.Core.HomeLocation.TryParse(value, out var problem) ?? throw new SiteSettingException($"{d.Label}: {problem}")).ToString();
         return value;
     }
 

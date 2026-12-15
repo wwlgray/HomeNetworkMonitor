@@ -136,7 +136,7 @@ public class SettingsStoreTests
             if (definition.Kind == SettingKind.Choice) Assert.NotEmpty(definition.Choices!);
 
             // Whatever the kind, applying a value must not throw for a well-formed input. The address
-            // needs its scheme, so the value depends on which key it is.
+            // needs its scheme and the home location a lat/lon pair, so the value depends on which key it is.
             var raw = definition.Kind switch
             {
                 SettingKind.Choice => definition.Choices!.First(),
@@ -148,6 +148,7 @@ public class SettingsStoreTests
                    : definition.Key.EndsWith("_url", StringComparison.Ordinal) ? "https://example.com"
                    : definition.Key.EndsWith("_percent", StringComparison.Ordinal) ? "80"
                    : definition.Key.EndsWith("_day", StringComparison.Ordinal) ? "1"
+                   : definition.Key == SettingsStore.HomeLocationKey ? "39.10, -94.58"
                    : "192.168.50.1",
             };
             Assert.True(SettingsStore.Apply(store, definition, raw));

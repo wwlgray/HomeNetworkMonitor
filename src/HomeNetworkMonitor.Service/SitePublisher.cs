@@ -758,6 +758,8 @@ public sealed class SitePublisher : IDisposable
         {
             TakenAt = now,
             WindowSeconds = windowSeconds,
+            // For the hosted map's home point. Null when unset, and the site falls back to its own.
+            Home = DashboardConfig.HomeOf(_store),
             Router = _store.GetSetting(SettingsStore.RouterKey) ?? "none",
             Totals = new SnapshotTotals
             {

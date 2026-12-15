@@ -154,6 +154,11 @@ public sealed record SnapshotPush
 
     /// <summary>Why the poll failed, when it did. Shown on the page instead of a blank panel.</summary>
     public string? RouterError { get; init; }
+
+    /// <summary>Home's location from its Settings, for the hosted map's home point. Null when it is
+    /// not set (an older home never sends it): the site then uses its own setting, if any.</summary>
+    [JsonPropertyName("home")]
+    public HomeLocation? Home { get; init; }
 }
 
 /// <summary>One five-minute rollup: the totals a snapshot carries, summed over the window.</summary>

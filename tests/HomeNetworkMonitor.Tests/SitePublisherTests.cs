@@ -1219,4 +1219,20 @@ public class SitePublisherTests : IDisposable
             Content = new StringContent("""{"accepted":true}""", Encoding.UTF8, "application/json"),
         };
     }
+
+    [Fact]
+    public void A_snapshot_carries_the_home_location_when_set_and_none_when_not()
+    {
+        Seed();
+        var publisher = Publisher();
+        Assert.Null(publisher.BuildSnapshot(_demo.SeededAt).Home);
+        Assert.DoesNotContain("\"home\"", PushPayloadJson.Write(publisher.BuildSnapshot(_demo.SeededAt))); // an older site never sees the field
+
+        _store.SetSetting(SettingsStore.HomeLocationKey, "39.1, -94.58");
+        var snapshot = publisher.BuildSnapshot(_demo.SeededAt);
+        Assert.Equal(new HomeLocation(39.1, -94.58), snapshot.Home);
+        var json = PushPayloadJson.Write(snapshot);
+        Assert.Contains("\"home\":{\"lat\":39.1,\"lon\":-94.58}", json);
+        Assert.Equal(snapshot.Home, PushPayloadJson.Read<SnapshotPush>(json)!.Home);
+    }
 }

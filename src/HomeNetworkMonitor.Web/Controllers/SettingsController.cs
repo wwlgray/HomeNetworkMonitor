@@ -1,3 +1,4 @@
+using HomeNetworkMonitor.Web.Data;
 using HomeNetworkMonitor.Web.Services;
 using Microsoft.AspNetCore.Antiforgery;
 using Microsoft.AspNetCore.Authorization;
@@ -13,7 +14,7 @@ namespace HomeNetworkMonitor.Web.Controllers;
 /// </summary>
 [Authorize]
 [TypeFilter(typeof(NetworkDatabaseFilter))]
-public sealed class SettingsController(SiteSettings settings, HomePushKey homeKey, IAntiforgery antiforgery) : Controller
+public sealed class SettingsController(SiteSettings settings, HomePushKey homeKey, HnmDbContext db, IAntiforgery antiforgery) : Controller
 {
     /// <summary>The antiforgery header name, shared with Program.cs and the page.</summary>
     public const string CsrfHeader = "X-CSRF-TOKEN";
@@ -25,6 +26,7 @@ public sealed class SettingsController(SiteSettings settings, HomePushKey homeKe
         var tokens = antiforgery.GetAndStoreTokens(HttpContext);
         var view = await settings.ViewAsync(ct);
         var key = await homeKey.GetAsync(ct);
+        var (location, fromHome) = await SiteHomeLocation.EffectiveAsync(db, ct);
         return Json(new
         {
             csrf = new { header = CsrfHeader, token = tokens.RequestToken },
@@ -34,9 +36,12 @@ public sealed class SettingsController(SiteSettings settings, HomePushKey homeKe
                 key = s.Definition.Key,
                 label = s.Definition.Label,
                 group = s.Definition.Group,
-                kind = s.Definition.Kind.ToString().ToLowerInvariant(),
-                help = s.Definition.Help,
-                value = s.Value,
+                // Home's location, once home has sent one, is shown but not editable here.
+                kind = s.Definition.Key == SiteSettings.HomeLocationKey && fromHome ? "readonly" : s.Definition.Kind.ToString().ToLowerInvariant(),
+                help = s.Definition.Key == SiteSettings.HomeLocationKey && fromHome
+                    ? "Sent by home with each push (home's Settings → Display → Home location). Change it there."
+                    : s.Definition.Help,
+                value = s.Definition.Key == SiteSettings.HomeLocationKey && fromHome ? location!.ToString() : s.Value,
                 from_default = s.FromDefault,
                 min = s.Definition.Kind == SiteSettingKind.Number ? s.Definition.Min : (int?)null,
                 max = s.Definition.Kind == SiteSettingKind.Number ? s.Definition.Max : (int?)null,
@@ -75,6 +80,8 @@ public sealed class SettingsController(SiteSettings settings, HomePushKey homeKe
             try { pem = HomePushKey.Validate(rawKey); }
             catch (SiteSettingException ex) { return BadRequest(new { ok = false, problems = new[] { ex.Message } }); }
         }
+        if (request.Values.ContainsKey(SiteSettings.HomeLocationKey) && (await SiteHomeLocation.EffectiveAsync(db, ct)).FromHome)
+            return BadRequest(new { ok = false, problems = new[] { "Home location: home sends its own; change it in home's Settings." } });
         if (request.Values.Count > 0)
         {
             var problems = await settings.SaveAsync(request.Values, ct);
