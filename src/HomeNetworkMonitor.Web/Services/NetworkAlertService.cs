@@ -27,8 +27,11 @@ public sealed class NetworkAlertService(
                 if (failures > 0) logger.LogInformation("Network alerts recovered after {Failures} failed pass(es).", failures);
                 failures = 0;
             }
-            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+            catch (Exception ex) when (stoppingToken.IsCancellationRequested || ex is ObjectDisposedException)
             {
+                // Shutting down (or a start that failed and is unwinding): the scope's services
+                // are going away. Stop quietly; an error logged now can itself fail and take the
+                // host down with an unrelated-looking BackgroundService failure.
                 break;
             }
             catch (Exception ex)

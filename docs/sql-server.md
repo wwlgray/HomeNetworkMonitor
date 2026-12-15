@@ -45,6 +45,14 @@ always encrypts the connection (`Encrypt=True`) and trusts the certificate the s
 name you connect by. A part that is missing stops the site at start-up with the name of the setting
 - never its value. Neither the string nor any part of it is logged.
 
+**Where the settings live on shared hosting.** On some hosts (site4now among them) the environment
+settings belong to the **application pool**, not the site. Move the site to another pool and they
+stay behind: the site then finds no database settings and quietly falls back to SQLite in
+`App_Data` - an empty database, so the admin you set "isn't there". After any pool change, set the
+settings on the new pool and check `/healthz`: it says `"provider":"SqlServer"` or `"Sqlite"`. The
+site also logs a warning at start-up when it falls back to SQLite under IIS with `Site__PublicUrl`
+set.
+
 ## 3. Set the admin
 
 On a machine that can reach the database, with the same settings in the environment:

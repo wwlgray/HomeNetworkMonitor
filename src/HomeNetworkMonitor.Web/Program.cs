@@ -124,6 +124,8 @@ builder.Services.AddRateLimiter(options =>
 var app = builder.Build();
 
 await SiteDatabase.PrepareAsync(app.Services, site.Provider, contentRoot, app.Logger);
+if (SiteDatabase.FallbackWarning(site.Provider, site.PublicUrl, SiteDatabase.UnderIis()) is { } fallback)
+    app.Logger.LogWarning("{Warning}", fallback);
 if (!DataFolder.IsWritable(dataDirectory))
     app.Logger.LogError("The data folder is not writable: sign-ins will not survive a restart and there is no log file. Give the site's account write access to {Folder}.", dataDirectory);
 

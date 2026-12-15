@@ -115,12 +115,33 @@ public static class SiteDatabase
         }.ConnectionString;
     }
 
+    /// <summary>
+    /// A warning when the site has fallen back to SQLite where that is almost certainly a mistake:
+    /// it runs under IIS and has a public address, so it is a hosted site - and a hosted site that
+    /// lost its database settings (on some hosts they belong to the app pool, and moving the site to
+    /// another pool leaves them behind) carries on quietly with an empty SQLite file. Null otherwise.
+    /// </summary>
+    public static string? FallbackWarning(DatabaseProvider provider, string? publicUrl, bool underIis) =>
+        provider == DatabaseProvider.Sqlite && underIis && !string.IsNullOrWhiteSpace(publicUrl)
+            ? "The site is using SQLite (App_Data) although it runs under IIS with a public address set. If it should use SQL Server, "
+              + "Site__DatabaseProvider and the connection settings are missing - on hosts where environment settings belong to the "
+              + "application pool, check the pool the site runs in now."
+            : null;
+
+    /// <summary>True when the ASP.NET Core Module started this process (IIS, in- or out-of-process).</summary>
+    public static bool UnderIis() =>
+        !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("APP_POOL_ID"))
+        || !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("ASPNETCORE_TOKEN"));
+
     public static void Configure(DbContextOptionsBuilder options, DatabaseProvider provider, string connectionString)
     {
         if (provider == DatabaseProvider.SqlServer)
-            options.UseSqlServer(connectionString, sql => sql.EnableRetryOnFailure(3));
+            // Split queries everywhere: the dashboard loads a snapshot with five child collections,
+            // and one joined query returns their product (tens of thousands of rows per poll for
+            // a real network, hundreds of thousands at worst) instead of their sum.
+            options.UseSqlServer(connectionString, sql => sql.EnableRetryOnFailure(3).UseQuerySplittingBehavior(QuerySplittingBehavior.SplitQuery));
         else
-            options.UseSqlite(connectionString);
+            options.UseSqlite(connectionString, sqlite => sqlite.UseQuerySplittingBehavior(QuerySplittingBehavior.SplitQuery));
     }
 
     /// <summary>

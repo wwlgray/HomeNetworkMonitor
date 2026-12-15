@@ -1,5 +1,7 @@
 using HomeNetworkMonitor.Web.Services;
 using Microsoft.Data.SqlClient;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.Extensions.Configuration;
 
 namespace HomeNetworkMonitor.Web.Tests;
@@ -68,5 +70,16 @@ public sealed class ConnectionStringTests
         values["Site:DatabaseProvider"] = "Sqlite";
         values["Site:DataDirectory"] = Path.Combine(Path.GetTempPath(), "hnm-cs-test-" + Guid.NewGuid().ToString("N"));
         Assert.Contains("homenetworkmonitor-site.db", Build(values));
+    }
+
+    [Theory]
+    [InlineData(HomeNetworkMonitor.Web.Database.DatabaseProvider.Sqlite, "Data Source=:memory:")]
+    [InlineData(HomeNetworkMonitor.Web.Database.DatabaseProvider.SqlServer, "Server=x;Database=y;Integrated Security=true")]
+    public void Both_providers_split_queries_so_a_snapshot_is_never_a_cartesian_product(HomeNetworkMonitor.Web.Database.DatabaseProvider provider, string connection)
+    {
+        var options = new DbContextOptionsBuilder<HomeNetworkMonitor.Web.Data.HnmDbContext>();
+        SiteDatabase.Configure(options, provider, connection);
+        var relational = options.Options.Extensions.OfType<RelationalOptionsExtension>().Single();
+        Assert.Equal(QuerySplittingBehavior.SplitQuery, relational.QuerySplittingBehavior);
     }
 }

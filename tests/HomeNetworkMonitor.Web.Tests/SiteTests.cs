@@ -92,6 +92,19 @@ public sealed partial class SiteTests : IDisposable
         Assert.True(json.GetProperty("ok").GetBoolean());
         Assert.True(json.GetProperty("database").GetBoolean());
         Assert.True(json.GetProperty("storage").GetBoolean());
+        Assert.Equal("Sqlite", json.GetProperty("provider").GetString());
+    }
+
+    [Theory]
+    [InlineData(DatabaseProvider.Sqlite, "https://example.com", true, true)]
+    [InlineData(DatabaseProvider.Sqlite, "https://example.com", false, false)] // a local run: SQLite is the default
+    [InlineData(DatabaseProvider.Sqlite, null, true, false)]                    // an intranet IIS install with no public address
+    [InlineData(DatabaseProvider.SqlServer, "https://example.com", true, false)]
+    public void A_hosted_site_on_sqlite_warns_at_start_up(DatabaseProvider provider, string? publicUrl, bool underIis, bool warns)
+    {
+        var warning = SiteDatabase.FallbackWarning(provider, publicUrl, underIis);
+        Assert.Equal(warns, warning is not null);
+        if (warns) Assert.Contains("application pool", warning);
     }
 
     [Fact]
