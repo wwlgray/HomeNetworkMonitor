@@ -1,0 +1,32 @@
+{
+  "//": "Copy next to HomeNetworkMonitor.Web.exe as appsettings.Production.json and replace every placeholder. A publish does not overwrite it. It holds passwords: keep it out of source control and readable only by the account the site runs as. On a host with a control panel, the same keys as environment variables (Site__PublicUrl, ...) do the same job.",
+  "Site": {
+    "//DatabaseProvider": "Sqlite (default, nothing to install) or SqlServer.",
+    "DatabaseProvider": "Sqlite",
+    "PublicUrl": "https://hnm.example.com",
+    "//RequireHttps": "false only on a plain-http intranet install with no proxy.",
+    "RequireHttps": true,
+    "//Db": "SQL Server only, and only when ConnectionStrings:Hnm is empty.",
+    "Db": {
+      "Server": "sql.example.com",
+      "Database": "homenetworkmonitor",
+      "User": "hnm_site",
+      "Password": "CHANGE-ME"
+    }
+  },
+  "ConnectionStrings": {
+    "//Hnm": "Optional. Empty: SQLite uses App_Data\\homenetworkmonitor-site.db; SQL Server uses Site:Db above.",
+    "Hnm": ""
+  },
+  "Email": {
+    "//": "For alert emails. Where they go is set on the site's Settings tab (Alerts, Send alerts to).",
+    "FromAddress": "alerts@example.com",
+    "Smtp": {
+      "Host": "smtp.example.com",
+      "Port": 587,
+      "Encryption": "StartTls",
+      "Username": "alerts@example.com",
+      "Password": "CHANGE-ME"
+    }
+  }
+}

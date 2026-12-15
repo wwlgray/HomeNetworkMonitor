@@ -1,0 +1,15 @@
+{
+  "//": "Copy next to HomeNetworkMonitor.Service.exe as appsettings.Production.json. It overrides appsettings.json, and an upgrade leaves it alone. Everything else (router, ingest, website, health, alerts) is set on the dashboard's Settings tab and kept in the database.",
+  "HomeNetworkMonitor": {
+    "//DataDirectory": "Where the database lives. Empty: the data folder next to the executable.",
+    "DataDirectory": "D:\\HomeNetworkMonitor\\data"
+  },
+  "Kestrel": {
+    "Endpoints": {
+      "Http": {
+        "//Url": "The dashboard's address and port. 0.0.0.0 listens on every interface; the Windows Firewall decides who gets in.",
+        "Url": "http://0.0.0.0:8090"
+      }
+    }
+  }
+}

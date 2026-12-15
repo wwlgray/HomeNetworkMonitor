@@ -1,0 +1,15 @@
+# Caddy in front of the website. Caddy gets the HTTPS certificate itself and sends
+# X-Forwarded-For and X-Forwarded-Proto on its own.
+#
+# The site runs on the same machine:
+#   set ASPNETCORE_FORWARDEDHEADERS_ENABLED=true
+#   HomeNetworkMonitor.Web.exe --urls http://127.0.0.1:8095
+# and Site__PublicUrl is https://hnm.example.com. See docs/remote-access.md.
+
+hnm.example.com {
+	# Home's history backfill sends pushes of up to about 1.5 MB; the site takes up to 2 MB.
+	request_body {
+		max_size 2MB
+	}
+	reverse_proxy 127.0.0.1:8095
+}

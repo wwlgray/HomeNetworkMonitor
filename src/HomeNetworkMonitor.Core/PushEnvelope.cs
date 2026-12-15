@@ -10,7 +10,7 @@ namespace HomeNetworkMonitor.Core;
 /// verify before it stores anything.
 ///
 /// It lives in Core, not in the service, because both sides need it: the service signs with it,
-/// and the website (KuntryTime) references Core to verify. Hand-copying it into the site would
+/// and the website (HomeNetworkMonitor.Web) references Core to verify. Hand-copying it into the site would
 /// break the one thing that matters here - both sides agreeing on the exact bytes.
 ///
 /// The signature covers the envelope's own bytes - timestamp, nonce, kind, payload - with the

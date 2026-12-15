@@ -29,8 +29,8 @@ New-NetFirewallRule -DisplayName "Home Network Monitor (syslog)" -Direction Inbo
 | WAN status and failovers (Health tab) | ✔ | – |
 | Per-WAN live speed and data use against a cap | ✔ with SNMP | – |
 
-**Router type** in Settings offers `unifi`, but the service has no UniFi backend yet: with UniFi
-choose `none` and send NetFlow and syslog, which work from any router.
+**Router type** in Settings offers `unifi`, but the service has no UniFi backend yet: with
+Ubiquiti choose `none` and send NetFlow (see [Ubiquiti](#ubiquiti) below).
 
 ## Peplink
 
@@ -99,6 +99,41 @@ restart.
 - Within a minute or two the Activity tab's flow count rises and the map draws destinations.
 - `http://localhost:8090/health` answers without a login; after signing in, `/api/health` shows
   the router poll's last error, if any.
+
+## Ubiquiti
+
+There is no Ubiquiti backend yet (contributions welcome, see CONTRIBUTING.md): choose **Router
+type = none** in Settings, even though the list offers `unifi`. NetFlow/IPFIX gives you the map,
+devices, companies, countries and services. Name devices on the Devices tab.
+
+### UniFi gateways (Dream Machine, Cloud Gateway, UniFi Express and the like)
+
+- **NetFlow / IPFIX:** in UniFi Network, **Settings → CyberSecure → Traffic Logging**, turn on
+  NetFlow (IPFIX) and send it to `<host>`, port `2055`. Ubiquiti's help says Traffic Logging needs
+  the console's internal SSD or added storage. Menus move between UniFi Network versions; if yours
+  differs, search Ubiquiti's help for "NetFlow".
+- **Syslog:** UniFi's SIEM export (in the same area) sends CEF-formatted lines. The service stores
+  them as router events, but its firewall parser reads `SRC=… DST=…` lines, so UniFi's blocked
+  connections do not show as such yet. A CEF parser is a welcome contribution.
+
+### EdgeRouter (EdgeOS)
+
+From the CLI (`configure` mode), with your WAN interface in place of `eth0`:
+
+```
+set system flow-accounting interface eth0
+set system flow-accounting netflow version 9
+set system flow-accounting netflow server <host> port 2055
+set system syslog host <host> facility all level notice
+commit ; save
+```
+
+EdgeOS always sends syslog to UDP **514**; Ubiquiti documents no way to change that port. So in the
+service's **Settings → Ingest**, set the **Syslog port** to `514`, and allow UDP 514 (not 5514) in
+the Windows Firewall rule above. EdgeOS firewall log lines are iptables-style
+(`SRC=… DST=… PROTO=… SPT=… DPT=…`), so firewall rules with logging turned on show up as blocked
+connections. In `configure` mode, `show system flow-accounting` shows the export settings; the
+dashboard's flow count shows that flows arrive.
 
 ## Any other router
 

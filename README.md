@@ -1,12 +1,17 @@
 # Home Network Monitor
 
-A self-hosted dashboard for a home or small-office network. It watches your router and shows, live,
-which devices are talking to which companies and countries, how your internet connections are doing,
-and when something needs you.
+See what your network is doing, live, from a self-hosted dashboard. Home Network Monitor watches
+your router and shows which devices talk to which companies and countries, how each internet
+connection is holding up, and when something needs you. It runs on one Windows PC on your own
+network, keeps its data in a local SQLite file, and sends nothing out unless you set up the optional
+website.
 
-![The dashboard](src/HomeNetworkMonitor.Web/wwwroot/img/dashboard.png)
+**[Try the live demo](https://homenetworkmonitor.com/demo)** - the real dashboard on generated
+data, no sign-in.
 
-- **Activity**: traffic from the last hour to the last month, a flat map or globe of destinations,
+![The dashboard, on demo data](src/HomeNetworkMonitor.Web/wwwroot/img/dashboard.png)
+
+- **Activity**: traffic from the last hour to the last month, a globe or flat map of destinations,
   top devices, companies, countries, services and remote hosts.
 - **Devices**: every device seen, online or not, with live speed, charts and current connections.
   Addresses stay behind an eye button.
@@ -15,10 +20,82 @@ and when something needs you.
 - **Link**: a point-to-point radio link's signal, noise, capacity and use, both ends.
 - **Alerts**: WAN down or failover, a weak or slow radio link, a key machine down, a Tailscale device
   offline, a new device, unusual upload, a data cap warning. Each rule can be turned off or snoozed.
-- **Settings**: a tab on the dashboard. No restart needed.
+- **Settings**: a tab on the dashboard. Changes apply without a restart.
 
-Built around a **Peplink** router (the Router API gives device names, WAN status and per-device
-speed); NetFlow/IPFIX and syslog work from any router.
+Built around a **Peplink** router (its Router API gives device names, WAN status and per-device
+speed). NetFlow/IPFIX and syslog work from almost any router, Ubiquiti included.
+
+## Quick start: on your own network, in about five minutes
+
+You need a Windows 10/11 or Windows Server PC that stays on, the
+[.NET 10 SDK](https://dotnet.microsoft.com/download) and git. Run these in an **elevated**
+PowerShell (Run as administrator).
+
+**1. Build and install the service.**
+
+```powershell
+git clone https://github.com/wwlgray/HomeNetworkMonitor.git
+cd HomeNetworkMonitor
+dotnet publish src/HomeNetworkMonitor.Service -c Release -o C:\Services\HomeNetworkMonitor
+sc.exe create HomeNetworkMonitor binPath= "C:\Services\HomeNetworkMonitor\HomeNetworkMonitor.Service.exe" start= delayed-auto DisplayName= "Home Network Monitor"
+```
+
+Keep the space after every `=` in the `sc.exe` line; without it Windows creates a service that
+points at nothing.
+
+**2. Set the admin password.** The user name is `admin`. The command asks for the password twice,
+with the echo off; never put a password on the command line.
+
+```powershell
+& "C:\Services\HomeNetworkMonitor\HomeNetworkMonitor.Service.exe" set-admin
+```
+
+**3. Start it and check it.**
+
+```powershell
+sc.exe start HomeNetworkMonitor
+curl.exe http://localhost:8090/health
+```
+
+`/health` answers `"ok":true` and `"admin_set":true`. The database is created at
+`C:\Services\HomeNetworkMonitor\data\homenetworkmonitor.db`; there is no database server to set up.
+
+**4. Let the rest of your network in** (optional). To open the dashboard from other machines on
+your LAN:
+
+```powershell
+New-NetFirewallRule -DisplayName "Home Network Monitor (LAN)" -Direction Inbound -Protocol TCP -LocalPort 8090 -RemoteAddress LocalSubnet -Action Allow
+```
+
+**5. Point it at the router.** Open `http://localhost:8090` (or `http://<this-pc>:8090`), sign in,
+and open the **Settings** tab:
+
+- **Router**: the router type (`peplink`, or `none` for any other router), its address and a
+  read-only login.
+- **Ingest**: turn on *Listen for NetFlow* (UDP 2055) and *Listen for syslog* (UDP 5514).
+
+Then, on the router, send NetFlow/IPFIX and syslog to this PC. [docs/router-setup.md](docs/router-setup.md)
+has the exact steps for Peplink and Ubiquiti, the firewall rules for those two ports, and what to
+check if a panel stays empty. Within a minute or two the Activity tab starts filling in.
+
+To change the port or move the data folder, copy
+[examples/service.appsettings.Production.json](examples/service.appsettings.Production.json) next
+to the executable as `appsettings.Production.json`. Upgrades leave that file alone.
+
+To remove it: `sc.exe stop HomeNetworkMonitor`, then `sc.exe delete HomeNetworkMonitor`. The folder
+and its data stay until you delete them.
+
+### Try it without a router
+
+```powershell
+$env:HNM_DATA_DIR = "$env:TEMP\hnm-demo"
+$env:Kestrel__Endpoints__Http__Url = "http://localhost:8091"   # not 8090, so it never meets an installed service
+dotnet run --project src/HomeNetworkMonitor.Service -- --demo
+```
+
+Demo mode fills a throwaway database with synthetic devices, traffic, a radio link and health
+checks, and refuses to run against the installed service's data folder. The demo's admin name and
+password are in `AdminSetup.cs` and `DemoData.cs`.
 
 ## How it fits together
 
@@ -32,98 +109,25 @@ speed); NetFlow/IPFIX and syslog work from any router.
                                           SQLite or SQL Server        from anywhere, behind a login
 ```
 
-- **The home service** (`src/HomeNetworkMonitor.Service`) does the work. It runs as a Windows
-  service with its own SQLite database. Nothing leaves your network unless you set up the website.
-- **The website** (`src/HomeNetworkMonitor.Web`) is optional. Home pushes it signed snapshots
-  (ECDSA, with a timestamp and a nonce), so the site can verify home but never forge it, and nothing
-  at home listens to the internet - it works behind CGNAT. The hosted dashboard carries no LAN
-  address or MAC; one value at a time is shown to the admin on request. The site's root is a public
-  project page; the dashboard is at `/network`, behind one admin login (password, plus passkeys).
+- **The home service** (`src/HomeNetworkMonitor.Service`) does the work: a Windows service with its
+  own SQLite database. On your LAN, this is all you need.
+- **The website** (`src/HomeNetworkMonitor.Web`) is optional: it puts the dashboard on the internet
+  without opening anything at home. Home pushes it signed snapshots (ECDSA, with a timestamp and a
+  nonce), so the site can check that a push came from home but can never fake one, and nothing at
+  home listens to the internet - it works behind CGNAT. The hosted dashboard carries no LAN address
+  or MAC; the admin sees one at a time, on request.
 
-## Quick start: the home service
+## Documentation
 
-On the Windows PC that will watch the network, with the [.NET 10 SDK](https://dotnet.microsoft.com/download)
-installed, in an elevated PowerShell:
-
-```powershell
-git clone https://github.com/wwlgray/HomeNetworkMonitor.git
-cd HomeNetworkMonitor
-dotnet publish src/HomeNetworkMonitor.Service -c Release -o C:\Services\HomeNetworkMonitor
-
-sc.exe create HomeNetworkMonitor binPath= "C:\Services\HomeNetworkMonitor\HomeNetworkMonitor.Service.exe" start= delayed-auto DisplayName= "Home Network Monitor"
-& "C:\Services\HomeNetworkMonitor\HomeNetworkMonitor.Service.exe" set-admin
-sc.exe start HomeNetworkMonitor
-curl.exe http://localhost:8090/health
-```
-
-Then open `http://localhost:8090`, sign in, and open the **Settings** tab: pick the router, turn on
-the NetFlow and syslog listeners, and point the router at this PC. [docs/router-setup.md](docs/router-setup.md)
-has every step, including the Windows Firewall rules.
-
-Notes:
-
-- Keep the space after every `=` in the `sc.exe create` arguments; without it the service is
-  created pointing at nothing. `start= delayed-auto` lets the network come up first.
-- `set-admin` asks for the password twice with the echo off. Never pass a password on the command
-  line. Run it again to replace the password.
-- The database is `data\homenetworkmonitor.db` next to the executable. `HNM_DATA_DIR` (or the
-  `HomeNetworkMonitor:DataDirectory` setting) moves it; `set-admin` follows the same rule.
-- The dashboard listens on port 8090. To reach it from other machines, allow that port in the
-  Windows Firewall for the addresses you trust.
-- To remove it: `sc.exe stop HomeNetworkMonitor` then `sc.exe delete HomeNetworkMonitor`. The
-  folder and its data stay until you delete them.
-
-### Try it without a router
-
-```powershell
-$env:HNM_DATA_DIR = "$env:TEMP\hnm-demo"
-$env:Kestrel__Endpoints__Http__Url = "http://localhost:8091"   # not 8090, so it never meets the installed service
-dotnet run --project src/HomeNetworkMonitor.Service -- --demo
-```
-
-Demo mode fills a throwaway database with synthetic devices, traffic, a radio link and health
-checks, and refuses to run against the service's real data folder. The demo's admin name and
-password are in `AdminSetup.cs` and `DemoData.cs`.
-
-## Quick start: the website (optional)
-
-The website runs anywhere ASP.NET Core 10 runs. By default it keeps its data in SQLite next to
-itself and sets its own tables up - no database server needed.
-
-```powershell
-dotnet publish src/HomeNetworkMonitor.Web -c Release -o C:\Sites\HomeNetworkMonitor
-C:\Sites\HomeNetworkMonitor\HomeNetworkMonitor.Web.exe set-admin
-C:\Sites\HomeNetworkMonitor\HomeNetworkMonitor.Web.exe --urls http://0.0.0.0:5080
-```
-
-Put it behind HTTPS before using it from outside your network: passkeys and the login cookie need
-it. Then:
-
-1. Sign in at `/network`, open **Settings**, and paste **home's public key** under **Home**
-   (home shows it in its own Settings → Website once a Website URL is saved).
-2. In home's Settings → Website, set the Website URL (for example `https://example.com`). Home
-   starts pushing within half a minute and fills in older history on its own.
-3. For alert emails, set the mail server in the site's environment and the address in the site's
-   Settings → Alerts.
-
-Configuration (environment variables shown; the same keys work in `appsettings.json`):
-
-| Setting | What it does |
+| Guide | What it covers |
 |---|---|
-| `Site__DatabaseProvider` | `Sqlite` (default) or `SqlServer` |
-| `ConnectionStrings__Hnm` | the database. SQLite defaults to `App_Data\homenetworkmonitor-site.db` next to the executable; for SQL Server, this or the parts below |
-| `Site__Db__Server`, `__Database`, `__User`, `__Password` | SQL Server by parts, for a host that won't store `;` or `=` ([docs/sql-server.md](docs/sql-server.md)) |
-| `Site__DataDirectory` | where the SQLite file and the sign-in keys live (default `App_Data` next to the executable) |
-| `Site__PublicUrl` | the site's public address, for links in alert emails and as the passkey origin |
-| `Site__SetupToken` | on a host where you can't run `set-admin`: set it, open `/setup` once, create the admin; setup then closes for good |
-| `Site__RequireHttps` | `false` on a plain-http intranet install (default `true`) |
-| `Site__HttpsPort` | the public https port http is redirected to (default `443`) |
-| `Email__FromAddress`, `Email__Smtp__Host`, `__Port`, `__Username`, `__Password`, `__Encryption` | the mail server alert emails go through |
-
-On SQL Server, run the scripts in `src/HomeNetworkMonitor.Web/Database/SqlServer` in order (or
-`HomeNetworkMonitor.Web db-init`, which applies them using the site's own configuration). They are
-plain, idempotent SQL; there are no EF migrations. `Database/Sqlite` holds the same schema for SQLite.
-[docs/sql-server.md](docs/sql-server.md) has the details.
+| [Router setup](docs/router-setup.md) | Peplink (Router API, SNMP, NetFlow, syslog), Ubiquiti, any other router |
+| [Remote access](docs/remote-access.md) | reaching the dashboard over Tailscale; putting the website behind a reverse proxy |
+| [The website](docs/website.md) | installing the optional website: SQLite or SQL Server, settings, pairing with home, alert email |
+| [SQL Server and IIS](docs/sql-server.md) | the website on SQL Server and IIS, shared hosting |
+| [Upgrading and backups](docs/upgrading.md) | moving to a new version, backing up and restoring both sides |
+| [Troubleshooting](docs/troubleshooting.md) | the errors people actually hit, and what fixes them |
+| [examples/](examples) | sample configuration files with placeholder values |
 
 ## Build and test
 
