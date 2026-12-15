@@ -191,7 +191,7 @@ public sealed partial class DemoTests : IDisposable
 
     [Theory]
     [InlineData("/no-such-page")]
-    [InlineData("/favicon.ico")]
+    [InlineData("/apple-touch-icon.png")] // browsers ask for it; the site links its own elsewhere
     [InlineData("/demo/no-such-endpoint")]
     public async Task A_page_that_does_not_exist_is_a_404_not_a_sign_in(string path)
     {

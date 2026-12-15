@@ -37,6 +37,15 @@
     <ProjectReference Include="..\HomeNetworkMonitor.Dashboard\HomeNetworkMonitor.Dashboard.csproj" />
   </ItemGroup>
 
+  <!--
+    The icons, embedded: Services/EmbeddedIcons.cs serves them at their usual URLs from these
+    copies, so file permissions on the host cannot hide them. The files stay in wwwroot as well.
+  -->
+  <ItemGroup>
+    <EmbeddedResource Include="..\HomeNetworkMonitor.Dashboard\wwwroot\icons\*" LogicalName="icons/%(Filename)%(Extension)" WithCulture="false" />
+    <EmbeddedResource Include="wwwroot\favicon.ico" LogicalName="favicon.ico" WithCulture="false" />
+  </ItemGroup>
+
   <!-- The schema scripts ship next to the site, so it can set up an empty SQLite file itself. -->
   <ItemGroup>
     <None Update="Database\**\*.sql" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />

@@ -84,6 +84,70 @@ public sealed partial class IconTests : IDisposable
     }
 
     [Fact]
+    public async Task Every_linked_icon_is_served_from_the_embedded_copy_when_the_wwwroot_files_are_missing()
+    {
+        // An empty web root and no static web assets: no icon file exists to serve, as when the
+        // host's account cannot read them. Every icon a page or the manifest links must still come back.
+        var emptyRoot = Path.Combine(_dataDir, "empty-wwwroot");
+        Directory.CreateDirectory(emptyRoot);
+        var site = new WebApplicationFactory<Program>().WithWebHostBuilder(b =>
+        {
+            b.UseEnvironment("Testing");
+            b.UseSetting("Site:DataDirectory", _dataDir);
+            b.UseSetting("Site:RequireHttps", "false");
+            b.UseSetting("Site:SetupToken", "tok-123456789");
+            b.UseWebRoot(emptyRoot);
+        });
+        _owned.Add(site);
+        var env = site.Services.GetRequiredService<IWebHostEnvironment>();
+        Assert.Equal(Path.GetFullPath(emptyRoot), Path.GetFullPath(env.WebRootPath));
+        Assert.False(env.WebRootFileProvider.GetFileInfo("favicon.ico").Exists);
+        var client = site.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false, HandleCookies = true });
+
+        var links = new HashSet<string> { "/favicon.ico" };
+        foreach (var page in new[] { "/", "/login", "/setup", "/demo" })
+            links.UnionWith(IconLink().Matches(await client.GetStringAsync(page)).Select(m => m.Groups["href"].Value));
+        // The manifest is a plain static file, missing here too: its icon list is read from the source.
+        var root = AppContext.BaseDirectory;
+        while (root is not null && !File.Exists(Path.Combine(root, "HomeNetworkMonitor.slnx"))) root = Path.GetDirectoryName(root);
+        using (var doc = JsonDocument.Parse(await File.ReadAllTextAsync(Path.Combine(root!, "src", "HomeNetworkMonitor.Web", "wwwroot", "network.webmanifest"))))
+            foreach (var icon in doc.RootElement.GetProperty("icons").EnumerateArray())
+                links.Add(icon.GetProperty("src").GetString()!);
+        Assert.Contains("/_content/HomeNetworkMonitor.Dashboard/icons/hnm-apple-180.png", links);
+        Assert.Contains("/_content/HomeNetworkMonitor.Dashboard/icons/hnm-maskable-512.png", links);
+
+        foreach (var href in links)
+        {
+            Assert.Contains(href, EmbeddedIcons.Paths);
+            var response = await client.GetAsync(href);
+            Assert.True(response.StatusCode == HttpStatusCode.OK, $"{href} answered {(int)response.StatusCode}");
+            var body = await response.Content.ReadAsByteArrayAsync();
+            Assert.True(body.Length > 100, $"{href} is empty");
+            var expected = href.EndsWith(".png", StringComparison.Ordinal) ? "image/png"
+                : href.EndsWith(".svg", StringComparison.Ordinal) ? "image/svg+xml" : "image/x-icon";
+            Assert.Equal(expected, response.Content.Headers.ContentType?.MediaType);
+            Assert.Equal(TimeSpan.FromDays(30), response.Headers.CacheControl?.MaxAge);
+            Assert.True(response.Headers.CacheControl?.Public);
+            var etag = response.Headers.ETag;
+            Assert.NotNull(etag);
+
+            // The ETag: the same request with it answers 304 and no body.
+            using var again = new HttpRequestMessage(HttpMethod.Get, href);
+            again.Headers.IfNoneMatch.Add(etag);
+            var cached = await client.SendAsync(again);
+            Assert.Equal(HttpStatusCode.NotModified, cached.StatusCode);
+            Assert.Empty(await cached.Content.ReadAsByteArrayAsync());
+        }
+
+        // The embedded copies are the files in the repo, byte for byte.
+        var png = await client.GetByteArrayAsync("/_content/HomeNetworkMonitor.Dashboard/icons/hnm-32.png");
+        Assert.Equal(await File.ReadAllBytesAsync(Path.Combine(root!, "src", "HomeNetworkMonitor.Dashboard", "wwwroot", "icons", "hnm-32.png")), png);
+        // Only the icons: any other path still goes to the static files (missing here, so 404).
+        Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync("/network.webmanifest")).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync("/_content/HomeNetworkMonitor.Dashboard/icons/nope.png")).StatusCode);
+    }
+
+    [Fact]
     public void No_file_the_sites_serve_is_ignored_by_git()
     {
         var root = AppContext.BaseDirectory;
