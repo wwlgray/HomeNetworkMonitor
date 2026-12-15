@@ -1,4 +1,4 @@
-# Running the website on SQL Server
+# Running the website on SQL Server and IIS
 
 The website uses SQLite unless you tell it otherwise, and SQLite needs nothing installed. Use SQL
 Server when your host gives you one, or when you already run one.
@@ -61,3 +61,20 @@ on the host, set `Site__SetupToken` instead and open `/setup` once.
 The two schemas have the same tables and columns (a test holds them to it), so rows copy across
 with any tool that copies tables by name. Copy parents before children (`NetworkSnapshot` before
 `NetworkSnapshotDevice`, `NetworkRollup` before `NetworkRollupDevice`) and keep the identity values.
+
+## Hosting on IIS
+
+The site is published **out-of-process** (`AspNetCoreHostingModel` is `OutOfProcess` in the
+project): the ASP.NET Core Module starts it as its own process and proxies requests to it.
+**On shared IIS pools, publish out-of-process.** IIS allows only one in-process app per application
+pool; a second one fails to start with HTTP 500.35, and can disturb the app already there.
+
+Behind the module the site still sees the original request: the scheme (`X-Forwarded-Proto`), the
+client's address (`X-Forwarded-For`, which the sign-in and push rate limits count by) and the path.
+Only requests carrying the module's pairing token are accepted. Plain http is redirected to https on
+port 443 (`Site__HttpsPort` changes it). The push signature covers the request body only, so the
+proxy cannot affect it.
+
+Give the application pool's identity write access to the site's `App_Data` folder: the sign-in
+keys and the daily log (`App_Data\logs\site-yyyyMMdd.log`, warnings and errors, kept 14 days)
+live there. `/healthz` answers `storage: false` when it cannot write.

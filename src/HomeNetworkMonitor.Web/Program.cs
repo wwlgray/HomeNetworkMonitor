@@ -61,6 +61,9 @@ builder.Services.AddDataProtection()
     .PersistKeysToFileSystem(new DirectoryInfo(Path.Combine(dataDirectory, "keys")));
 
 var requireHttps = site.RequireHttps && !builder.Environment.IsDevelopment();
+// The port http is redirected to. Behind IIS (or any proxy that ends TLS) the app cannot discover
+// it, and without one the redirect silently does nothing - http would stay http.
+builder.Services.AddHttpsRedirection(options => options.HttpsPort = site.HttpsPort);
 builder.Services.AddHsts(options => { options.MaxAge = TimeSpan.FromDays(365); options.IncludeSubDomains = true; });
 
 builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationScheme)

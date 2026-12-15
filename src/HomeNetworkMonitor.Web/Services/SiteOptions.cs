@@ -35,6 +35,9 @@ public sealed class SiteOptions
     /// Development; an intranet install on plain http turns it off.</summary>
     public bool RequireHttps { get; set; } = true;
 
+    /// <summary>The public https port http is redirected to (default 443).</summary>
+    public int HttpsPort { get; set; } = 443;
+
     /// <summary>
     /// SQL Server by parts, for a host that cannot store a value holding ';' or '=' (so it cannot
     /// hold a whole connection string): Site__Db__Server, __Database, __User, __Password. Used only

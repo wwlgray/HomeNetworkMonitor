@@ -117,6 +117,7 @@ Configuration (environment variables shown; the same keys work in `appsettings.j
 | `Site__PublicUrl` | the site's public address, for links in alert emails and as the passkey origin |
 | `Site__SetupToken` | on a host where you can't run `set-admin`: set it, open `/setup` once, create the admin; setup then closes for good |
 | `Site__RequireHttps` | `false` on a plain-http intranet install (default `true`) |
+| `Site__HttpsPort` | the public https port http is redirected to (default `443`) |
 | `Email__FromAddress`, `Email__Smtp__Host`, `__Port`, `__Username`, `__Password`, `__Encryption` | the mail server alert emails go through |
 
 On SQL Server, run the scripts in `src/HomeNetworkMonitor.Web/Database/SqlServer` in order (or

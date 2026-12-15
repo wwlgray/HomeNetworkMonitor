@@ -10,6 +10,13 @@
     <TargetFramework>net10.0</TargetFramework>
     <RootNamespace>HomeNetworkMonitor.Web</RootNamespace>
     <IsPackable>false</IsPackable>
+    <!--
+      Out-of-process behind IIS: the module starts the site as its own process and proxies to it.
+      IIS allows one in-process app per application pool, so on a shared pool an in-process site
+      fails to start (500.35) and can disturb the app already there. The original scheme, client
+      address and path arrive in the forwarded headers, which the IIS integration applies.
+    -->
+    <AspNetCoreHostingModel>OutOfProcess</AspNetCoreHostingModel>
   </PropertyGroup>
 
   <ItemGroup>
