@@ -9,6 +9,7 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 
 namespace HomeNetworkMonitor.Web.Tests;
 
@@ -82,6 +83,31 @@ public sealed partial class SiteTests : IDisposable
         Assert.Contains("script-src 'self'", response.Headers.GetValues("Content-Security-Policy").Single());
         Assert.DoesNotMatch(InlineScript(), html);
         Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/healthz")).StatusCode);
+    }
+
+    [Fact]
+    public async Task The_health_probe_says_the_database_and_the_data_folder_are_usable()
+    {
+        var json = await Client(Site()).GetFromJsonAsync<JsonElement>("/healthz");
+        Assert.True(json.GetProperty("ok").GetBoolean());
+        Assert.True(json.GetProperty("database").GetBoolean());
+        Assert.True(json.GetProperty("storage").GetBoolean());
+    }
+
+    [Fact]
+    public void The_file_log_keeps_warnings_and_errors_and_skips_the_rest()
+    {
+        var folder = Path.Combine(_dataDir, "logs-test");
+        using var provider = new FileLogProvider(folder);
+        var log = provider.CreateLogger("Test");
+        log.LogInformation("routine");
+        log.LogWarning("something to look at");
+        log.LogError(new InvalidOperationException("boom"), "it broke");
+        var text = File.ReadAllText(Assert.Single(Directory.GetFiles(folder, "site-*.log")));
+        Assert.DoesNotContain("routine", text);
+        Assert.Contains("WARNING Test: something to look at", text);
+        Assert.Contains("ERROR Test: it broke", text);
+        Assert.Contains("InvalidOperationException: boom", text);
     }
 
     [Theory]

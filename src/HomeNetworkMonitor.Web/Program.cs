@@ -52,6 +52,10 @@ builder.Services.AddHostedService<NetworkAlertService>();
 // Sign-in keys on disk next to the data, so a restart or an app-pool recycle does not sign the
 // admin out. The folder survives deploys (publishing does not delete files it did not send).
 var dataDirectory = site.DataDirectoryOrDefault(contentRoot);
+// Warnings and errors also go to a file a day in the data folder: on a shared host that is often
+// the only log within reach.
+builder.Logging.AddProvider(new FileLogProvider(Path.Combine(dataDirectory, "logs")));
+builder.Services.AddSingleton(new DataFolderPath(dataDirectory));
 builder.Services.AddDataProtection()
     .SetApplicationName("HomeNetworkMonitor.Web")
     .PersistKeysToFileSystem(new DirectoryInfo(Path.Combine(dataDirectory, "keys")));
@@ -114,6 +118,8 @@ builder.Services.AddRateLimiter(options =>
 var app = builder.Build();
 
 await SiteDatabase.PrepareAsync(app.Services, site.Provider, contentRoot, app.Logger);
+if (!DataFolder.IsWritable(dataDirectory))
+    app.Logger.LogError("The data folder is not writable: sign-ins will not survive a restart and there is no log file. Give the site's account write access to {Folder}.", dataDirectory);
 
 if (!app.Environment.IsDevelopment()) app.UseExceptionHandler("/error");
 if (requireHttps)
@@ -137,6 +143,9 @@ app.MapGet("/settings", () => Results.Redirect("/network#settings"));
 app.MapControllers();
 app.Run();
 return 0;
+
+/// <summary>The data folder, for the health probe.</summary>
+public sealed record DataFolderPath(string Path);
 
 /// <summary>For the test host.</summary>
 public partial class Program;
