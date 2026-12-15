@@ -212,12 +212,26 @@ var publisher = new SitePublisher(store, ingest, inventory, routerPoller);
 publisher.ApplySettings(); // reads the stored site URL, if any
 publisher.UseRadios(radioPoller);
 builder.Services.AddSingleton(publisher);
+// The Health tab: key machines checked every 30 s, the tailnet every minute, and the WANs from
+// the router poll (routerPoller.Wans).
+var machineChecker = new MachineChecker(store);
+var tailscale = new TailscaleReader();
+var healthReport = new HealthReport(store, routerPoller, tailscale);
+builder.Services.AddSingleton(healthReport);
+publisher.UseHealth(healthReport);
 // What is wrong right now: the status line reads it, and the alert rules raise it.
-var homeIssues = new HomeIssues(store, routerPoller, radioPoller, publisher);
+var homeIssues = new HomeIssues(store, routerPoller, radioPoller, publisher, healthReport);
 builder.Services.AddSingleton(homeIssues);
+// The alerts: raised and cleared here, pushed to the website, which mails them.
+var alertEngine = new AlertEngine(store, homeIssues, routerPoller, tailscale);
+builder.Services.AddSingleton(alertEngine);
+publisher.UseAlerts(alertEngine);
 
 if (demoMode)
 {
+    // The Health tab's WAN history first, before the fake router poll is switched on: its first
+    // good poll records the WANs' states, and the seed only runs on a timeline with none.
+    DemoHealth.SeedWans(store, routerPoller.Wans, DateTimeOffset.UtcNow);
     demo = new DemoData(store, ingest.Traffic, ingest.Live, inventory, ingest.Events);
     demo.Start();
     builder.Services.AddSingleton(demo);
@@ -225,6 +239,10 @@ if (demoMode)
     radioPoller.UseFake(DemoData.LinkReading);
     if (store.LatestRadioSamples().Count == 0) demo.SeedLink(DateTimeOffset.UtcNow);
     demo.SeedDeviceRates(DateTimeOffset.UtcNow);
+    DemoHealth.SeedSettings(store);
+    DemoHealth.SeedChecks(store, DateTimeOffset.UtcNow);
+    machineChecker.UseFake(DemoHealth.Check);
+    tailscale.UseFake(DemoHealth.Tailscale);
     Console.WriteLine("Demo mode: synthetic data. This run writes only to its own data directory.");
 
     // A demo database has no admin yet, and the login page says so. Seed a throwaway admin so the
@@ -237,6 +255,9 @@ if (demoMode)
 builder.Services.AddSingleton(routerPoller);
 builder.Services.AddSingleton(radioPoller);
 radioPoller.Start();
+machineChecker.Start();
+tailscale.Start();
+alertEngine.Start();
 
 // GeoIP: make sure the files exist before the first flow arrives. A machine with no internet
 // still runs; it just has no geolocation until a download succeeds. In demo mode there is
@@ -547,6 +568,47 @@ app.MapGet("/api/status", (HttpContext context, HomeIssues issues, FakeRouterPol
     }, HomeNetworkMonitor.Core.PushPayloadJson.Options);
 }).RequireAuthorization();
 
+// The Health tab: key machines, the tailnet, and each WAN's state, data use and failover
+// timeline. Names only.
+app.MapGet("/api/checks", (HttpContext context, HealthReport health) =>
+{
+    context.Response.Headers.CacheControl = "no-store";
+    return Results.Json(health.Build(DateTimeOffset.UtcNow), HomeNetworkMonitor.Core.PushPayloadJson.Options);
+}).RequireAuthorization();
+
+// The Alerts tab: open alerts, the history and the rules. The same shape the website serves
+// from /network/api/alerts, so the shared front end reads both.
+app.MapGet("/api/alerts", (HttpContext context, Store store, AlertEngine alerts, int? take) =>
+{
+    context.Response.Headers.CacheControl = "no-store";
+    var now = DateTimeOffset.UtcNow;
+    var rows = store.RecentAlerts(Math.Clamp(take ?? 100, 1, 500));
+    static string? Iso(long? t) => t is { } v ? DateTimeOffset.FromUnixTimeSeconds(v).UtcDateTime.ToString("O") : null;
+    return Results.Json(new
+    {
+        open = store.OpenAlerts().Count,
+        editable = true,
+        rules = alerts.Rules(now),
+        alerts = rows.Select(a => new
+        {
+            id = a.Id, key = a.Key, source = "home", rule = a.Rule, severity = a.Severity, title = a.Title,
+            detail = a.Detail, raised = Iso(a.Raised), cleared = Iso(a.Cleared), clear_detail = a.ClearDetail,
+        }),
+    }, HomeNetworkMonitor.Core.PushPayloadJson.Options);
+}).RequireAuthorization();
+
+// A rule turned on or off, or snoozed, from the Alerts tab.
+app.MapPost("/api/alerts/rules", async (HttpContext context, AlertEngine alerts) =>
+{
+    if (context.Request.Headers["X-HNM"] != "1") return Results.StatusCode(StatusCodes.Status403Forbidden);
+    if (context.Request.ContentLength is > 1024) return Results.StatusCode(StatusCodes.Status413PayloadTooLarge);
+    HomeNetworkMonitor.Core.AlertRuleChange? change;
+    try { change = await context.Request.ReadFromJsonAsync<HomeNetworkMonitor.Core.AlertRuleChange>(HomeNetworkMonitor.Core.PushPayloadJson.Options); }
+    catch (System.Text.Json.JsonException) { return Results.BadRequest(); }
+    if (change is null || !alerts.Apply(change, DateTimeOffset.UtcNow)) return Results.BadRequest();
+    return Results.Json(new { ok = true, rules = alerts.Rules(DateTimeOffset.UtcNow) }, HomeNetworkMonitor.Core.PushPayloadJson.Options);
+}).RequireAuthorization();
+
 // The device panel: one device by its opaque key - its speed now and its charts (the router's
 // per-client speeds) and its current connections (NetFlow). No IP and no MAC in the answer; the
 // remote hosts go by their opaque keys.
@@ -682,6 +744,8 @@ static string SettingsPage(Store store, string title, string fieldName, string r
                 string.Concat((SettingsStore.Find(s.Key)?.Choices ?? []).Select(c =>
                     $"<option value=\"{WebUtility.HtmlEncode(c)}\"{(c == s.Value ? " selected" : "")}>{WebUtility.HtmlEncode(c)}</option>")) +
                 "</select>",
+            SettingKind.Lines =>
+                $"<textarea name=\"{key}\" rows=\"5\" spellcheck=\"false\">{WebUtility.HtmlEncode(s.Value ?? "")}</textarea>",
             _ => $"<input type=\"text\" name=\"{key}\" value=\"{WebUtility.HtmlEncode(s.Value ?? "")}\">",
         };
         return $"<div class=\"row\" data-depends=\"{depends}\">" +
@@ -703,7 +767,7 @@ static string SettingsPage(Store store, string title, string fieldName, string r
           form{border:1px solid #1d2a55;border-radius:14px;background:#0b1230;padding:20px}
           .row{margin:0 0 18px}
           label{display:block;color:#8ea0cc;font-size:13px;margin-bottom:4px}
-          input[type=text],input[type=password],select{box-sizing:border-box;width:100%;padding:9px 11px;border-radius:8px;
+          input[type=text],input[type=password],select,textarea{box-sizing:border-box;width:100%;padding:9px 11px;border-radius:8px;
             border:1px solid #24336a;background:#060a1a;color:#dfe8ff;font:inherit}
           input[type=checkbox]{width:18px;height:18px}
           .help{color:#6f7fa8;font-size:12px;margin-top:3px}

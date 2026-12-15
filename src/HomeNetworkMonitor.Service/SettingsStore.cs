@@ -119,6 +119,20 @@ public static class SettingsStore
             "The theme Auto uses when the device is in dark mode.", Choices: DarkThemes, Default: "default"),
         new(ThemeAutoLightKey, "Auto: light theme", SettingKind.Choice, "Display",
             "The theme Auto uses when the device is in light mode.", Choices: LightThemes, Default: "daylight"),
+        new(HealthSettings.MachinesKey, "Key machines", SettingKind.Lines, "Health",
+            "One per line: Name = host. Checked every 30 seconds by ping; write Name = host:port to " +
+            "check that TCP port instead (Windows does not answer pings unless its firewall allows it). " +
+            "Only the name leaves this machine; the host stays here."),
+        new(HealthSettings.CapsKey, "Data caps", SettingKind.Lines, "Health",
+            "One per line: WAN name or number = gigabytes per month, e.g. Starlink = 1000. A WAN with no " +
+            "line has no cap. Data use needs the router's SNMP community (Router section)."),
+        new(HealthSettings.CapWarnKey, "Data cap warning (%)", SettingKind.Text, "Health",
+            "Warn when a WAN has used this much of its cap.", Default: "80"),
+        new(HealthSettings.CapResetDayKey, "Data cap starts on day", SettingKind.Text, "Health",
+            "The day of the month the allowance starts again (1 to 28).", Default: "1"),
+        new(AlertEngine.TailscaleWatchKey, "Watched Tailscale devices", SettingKind.Lines, "Alerts",
+            "One machine name per line, as the Health tab shows it. An alert when one is offline for five " +
+            "minutes. Leave empty to watch none. Turn rules off or snooze them on the Alerts tab."),
         new(SiteUrlKey, "Website URL", SettingKind.Text, "Website",
             "Where this service pushes snapshots, e.g. https://example.com. " +
             "Pushing stays off until this is set.", DependsOn: "peplink"),
@@ -156,6 +170,13 @@ public static class SettingsStore
                 if (definition.Key.EndsWith("_port", StringComparison.Ordinal) && value.Length > 0 &&
                     (!int.TryParse(value, out var port) || port is < 1 or > 65535))
                     throw new SettingException($"{definition.Label}: must be a port number from 1 to 65535.");
+                HealthSettings.Validate(definition.Key, value);
+                return value;
+            case SettingKind.Lines:
+                value = string.Join("\n", value.Replace("\r\n", "\n").Split('\n').Select(l => l.Trim())).Trim();
+                if (value.Length > 4000)
+                    throw new SettingException($"{definition.Label}: too long.");
+                HealthSettings.Validate(definition.Key, value);
                 return value;
             case SettingKind.Secret:
                 // An empty secret means "leave what is stored alone", never "clear it". Clearing is
@@ -198,7 +219,7 @@ public static class SettingsStore
     }
 }
 
-public enum SettingKind { Text, Secret, Bool, Choice }
+public enum SettingKind { Text, Secret, Bool, Choice, Lines }
 
 /// <summary>One setting, as the page and the API describe it.</summary>
 public sealed record SettingDefinition(

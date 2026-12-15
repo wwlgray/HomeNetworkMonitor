@@ -12,8 +12,17 @@ public sealed record Issue(string Key, string Rule, string Severity, string Titl
 /// WAN down, a radio not answering, the website push failing. The status line shows these; the
 /// alert rules raise them. Each issue keeps the time it was first seen until it clears.
 /// </summary>
-public sealed class HomeIssues(Store store, FakeRouterPoller router, RadioPoller radios, SitePublisher publisher)
+public sealed class HomeIssues(Store store, FakeRouterPoller router, RadioPoller radios, SitePublisher publisher,
+    HealthReport? healthReport = null)
 {
+    /// <summary>A key machine is down once this many checks in a row (30 s apart) have failed:
+    /// one missed ping is noise.</summary>
+    public const int MachineFailuresBeforeIssue = 2;
+
+    /// <summary>A key machine's checks older than this are not current (the checker stopped, or the
+    /// machine left Settings).</summary>
+    public static readonly TimeSpan MachineCheckStaleAfter = TimeSpan.FromMinutes(3);
+
     /// <summary>The ranks the status line sorts by: the worst first.</summary>
     public static int Rank(string severity) => severity switch { "critical" => 0, "warning" => 1, _ => 2 };
 
@@ -82,6 +91,30 @@ public sealed class HomeIssues(Store store, FakeRouterPoller router, RadioPoller
                 if (end.EthMbps is > 0 and <= LinkApi.SlowEthernetMbps)
                     yield return New($"radio-port:{radio}:{end.End}", "radio-port", "warning",
                         $"{label} port at {end.EthMbps} Mbps ({which})", "The cable or the switch port is holding this end back.");
+            }
+        }
+
+        // The Health tab: a key machine down, a WAN near or past its data cap.
+        if (healthReport is not null)
+        {
+            var view = healthReport.Build(now);
+            foreach (var m in view.Machines)
+            {
+                if (m is not { Up: false, Checked: { } at, Since: { } since }) continue;
+                if (now.ToUnixTimeSeconds() - at > MachineCheckStaleAfter.TotalSeconds) continue;
+                if (at - since < (MachineFailuresBeforeIssue - 1) * MachineChecker.Interval.TotalSeconds - 5) continue;
+                yield return New($"machine-down:{m.Name}", "machine-down", "critical", $"{m.Name} is down",
+                    $"No answer to the {m.Method} check since {DateTimeOffset.FromUnixTimeSeconds(since).ToLocalTime():h:mm tt}.");
+            }
+            foreach (var w in view.Wans)
+            {
+                if (w.CapUsedPercent is not { } used || w.CapGb is not { } cap) continue;
+                if (used >= 100)
+                    yield return New($"data-cap:{w.Id}", "data-cap", "critical", $"{w.Name} is over its data cap",
+                        $"{used:0.#}% of {cap:0.#} GB used since {w.PeriodStart}.");
+                else if (used >= view.CapWarnPercent)
+                    yield return New($"data-cap:{w.Id}", "data-cap", "warning", $"{w.Name} at {used:0}% of its data cap",
+                        $"{used:0.#}% of {cap:0.#} GB used since {w.PeriodStart}.");
             }
         }
 

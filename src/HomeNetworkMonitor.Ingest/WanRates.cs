@@ -35,16 +35,31 @@ public sealed class WanRateTracker
 
     private readonly Dictionary<int, (WanCounters Counters, DateTimeOffset At)> _previous = [];
 
+    /// <summary>Two readings further apart than this give no byte count either: the counters may
+    /// have wrapped or reset unseen in between.</summary>
+    public static readonly TimeSpan MaxUsageGap = TimeSpan.FromDays(1);
+
+    /// <summary>Bytes each WAN moved between the previous reading and the last one folded in
+    /// (down = in, up = out), for the data-use totals. Unlike the rate, a gap of up to
+    /// <see cref="MaxUsageGap"/> still counts: the bytes are real even when the rate is too coarse
+    /// to call "now". Empty for a WAN on its first reading or after a counter went backwards.</summary>
+    public IReadOnlyDictionary<int, (long Down, long Up)> LastDeltas { get; private set; } =
+        new Dictionary<int, (long, long)>();
+
     /// <summary>Folds one reading in. Returns each WAN's (down, up) rate in kbps, for the WANs
     /// that have one this time.</summary>
     public IReadOnlyDictionary<int, (double DownKbps, double UpKbps)> Update(
         IReadOnlyDictionary<int, WanCounters> reading, DateTimeOffset at)
     {
         var rates = new Dictionary<int, (double, double)>();
+        var deltas = new Dictionary<int, (long, long)>();
         foreach (var (wan, counters) in reading)
         {
             if (_previous.TryGetValue(wan, out var before))
             {
+                if (at > before.At && at - before.At <= MaxUsageGap &&
+                    counters.InOctets >= before.Counters.InOctets && counters.OutOctets >= before.Counters.OutOctets)
+                    deltas[wan] = ((long)(counters.InOctets - before.Counters.InOctets), (long)(counters.OutOctets - before.Counters.OutOctets));
                 var seconds = (at - before.At).TotalSeconds;
                 if (seconds > 0 && at - before.At <= MaxGap &&
                     counters.InOctets >= before.Counters.InOctets && counters.OutOctets >= before.Counters.OutOctets)
@@ -58,6 +73,7 @@ public sealed class WanRateTracker
         }
         // A WAN that dropped out of the reading starts over when it comes back.
         foreach (var gone in _previous.Keys.Except(reading.Keys).ToList()) _previous.Remove(gone);
+        LastDeltas = deltas;
         return rates;
     }
 }
@@ -96,8 +112,10 @@ public sealed class WanRateBackend(IRouterBackendOwner inner, IWanCounterSource 
         {
             var reading = await counters.ReadAsync(state.Wan, unmatched, cancellation);
             var rates = _tracker.Update(reading, _clock());
+            var deltas = _tracker.LastDeltas;
             foreach (var wan in state.Wan)
             {
+                if (deltas.TryGetValue(wan.Id, out var delta)) { wan.DeltaDownBytes = delta.Down; wan.DeltaUpBytes = delta.Up; }
                 if (!rates.TryGetValue(wan.Id, out var rate)) continue;
                 wan.DownKbps = rate.DownKbps;
                 wan.UpKbps = rate.UpKbps;

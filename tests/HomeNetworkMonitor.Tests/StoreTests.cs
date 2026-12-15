@@ -65,9 +65,11 @@ public class StoreTests : IDisposable
         // v2 adds the ingest tables: flows, traffic rollups, events and the remote cache.
         // v4 adds the device inventory: devices and their IP history.
         // v5 adds the push history: the memory of which history requests were answered.
-        // v6 adds the radio link's readings; v7 each device's per-minute speed.
-        Assert.Equal(["admin", "device_ips", "device_rates", "devices", "events", "flows", "push_history", "radio_samples", "remotes",
-                      "settings", "snapshots", "traffic", "traffic_d", "traffic_h"], tables);
+        // v6 adds the radio link's readings; v7 each device's per-minute speed; v8 the Health tab's
+        // key-machine checks, daily WAN use and WAN state changes.
+        // v9 the alerts home raised.
+        Assert.Equal(["admin", "alerts", "device_ips", "device_rates", "devices", "events", "flows", "machine_checks", "push_history", "radio_samples", "remotes",
+                      "settings", "snapshots", "traffic", "traffic_d", "traffic_h", "wan_events", "wan_usage"], tables);
     }
 
     [Fact]

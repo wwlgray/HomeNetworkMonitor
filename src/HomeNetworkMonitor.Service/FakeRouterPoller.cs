@@ -35,12 +35,17 @@ public sealed class FakeRouterPoller : IDisposable
         _store = store ?? throw new ArgumentNullException(nameof(store));
         _inventory = inventory ?? throw new ArgumentNullException(nameof(inventory));
         Rates = new DeviceRates(store);
+        Wans = new WanHealth(store);
         _loop = Task.Run(() => LoopAsync(_stop.Token));
     }
 
     /// <summary>Swaps in the demo generator's poll. Call before the loop's first tick, or the
     /// first poll may already have run (harmless: it reports "no router configured").</summary>
-    public void UseFake(Func<RouterState> fake) => _fake = fake;
+    public void UseFake(Func<RouterState> fake)
+    {
+        _fake = fake;
+        Wans.CountRates = true; // the generator has rates, not counters
+    }
 
     /// <summary>
     /// Swaps in the real backend - the configured router client. Like <see cref="UseFake"/>, it
@@ -71,6 +76,9 @@ public sealed class FakeRouterPoller : IDisposable
     /// <summary>Each device's speed, from every good poll: the device panel's charts.</summary>
     public DeviceRates Rates { get; }
 
+    /// <summary>Each WAN's data use and the failover timeline, from the good polls.</summary>
+    public WanHealth Wans { get; }
+
     /// <summary>How the polls are going, for the health page.</summary>
     public PollHealth Health
     {
@@ -98,6 +106,8 @@ public sealed class FakeRouterPoller : IDisposable
                     // Each client's speed, for the device panel. A good poll only: a failed one
                     // that leans on the last good picture would repeat old speeds as new.
                     Rates.Record(state.Clients, DateTimeOffset.UtcNow);
+                    // Data use and the failover timeline (the Health tab).
+                    Wans.Record(state.Wan, DateTimeOffset.UtcNow);
                 }
                 _firstPoll.Set();
                 if (_frozen) break; // the test's deterministic snapshot; one poll, no more

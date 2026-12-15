@@ -51,6 +51,14 @@ public static class PushKinds
     /// (<see cref="PushResponse.DeviceViewers"/>).</summary>
     public const string Device = "device";
 
+    /// <summary>The Health tab (see <see cref="HealthView"/>), with every snapshot tick. Sent only
+    /// to a site that says it accepts it (<see cref="PushResponse.AcceptsHealth"/>).</summary>
+    public const string Health = "health";
+
+    /// <summary>Home's alerts and the rules' state (see <see cref="AlertsPush"/>), with every
+    /// snapshot tick. Sent only to a site that says it accepts it (<see cref="PushResponse.AcceptsAlerts"/>).</summary>
+    public const string Alerts = "alerts";
+
     /// <summary>A backfill window: older history goes in hours, which is what the 7- and 30-day
     /// views draw, and keeps thirty days to 720 windows.</summary>
     public const int BackfillWindowSeconds = 3600;
@@ -458,6 +466,18 @@ public sealed record PushResponse
     /// <see cref="DeviceDetailLimits.PushSeconds"/> seconds until an answer stops naming them.</summary>
     [JsonPropertyName("device_viewers")]
     public IReadOnlyList<string> DeviceViewers { get; init; } = [];
+
+    /// <summary>True when the site takes <see cref="PushKinds.Health"/> pushes.</summary>
+    [JsonPropertyName("accepts_health")]
+    public bool AcceptsHealth { get; init; }
+
+    /// <summary>True when the site takes <see cref="PushKinds.Alerts"/> pushes.</summary>
+    [JsonPropertyName("accepts_alerts")]
+    public bool AcceptsAlerts { get; init; }
+
+    /// <summary>Rule changes asked for on the website since the last answer: home applies them.</summary>
+    [JsonPropertyName("alert_rule_changes")]
+    public IReadOnlyList<AlertRuleChange> AlertRuleChanges { get; init; } = [];
 }
 
 /// <summary>The radio link's newest reading of each end. A radio is "a" or "b" and an end is

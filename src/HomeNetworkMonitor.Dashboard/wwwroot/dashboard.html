@@ -33,6 +33,8 @@
     <button class="tab on" data-tab="activity">Activity</button>
     <button class="tab" data-tab="devices">Devices</button>
     <button class="tab" data-tab="link" id="tab-link" hidden>Link</button>
+    <button class="tab" data-tab="health" id="tab-health">Health</button>
+    <button class="tab" data-tab="alerts" id="tab-alerts">Alerts <span class="dev-n" id="alerts-n"></span></button>
     <button class="tab" data-tab="settings">Settings</button>
   </nav>
   <div class="top-right">
@@ -201,6 +203,16 @@
   <div id="link-radios"></div>
 </main>
 
+<!-- health tab: key machines, the WANs and their failover timeline, Tailscale -->
+<main id="view-health" hidden>
+  <div id="health-body"></div>
+</main>
+
+<!-- alerts tab: open alerts, the rules (off, snooze), the history -->
+<main id="view-alerts" hidden>
+  <div id="alerts-body"></div>
+</main>
+
 <!-- settings tab -->
 <main id="view-settings" hidden>
   <section class="panel">
@@ -227,6 +239,8 @@
 <script src="__STATIC__/js/theme.js"></script>
 <script src="__STATIC__/js/link.js"></script>
 <script src="__STATIC__/js/device.js"></script>
+<script src="__STATIC__/js/health.js"></script>
+<script src="__STATIC__/js/alerts.js"></script>
 <script src="__STATIC__/js/status.js"></script>
 </body>
 </html>

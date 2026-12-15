@@ -69,6 +69,14 @@ public sealed class WanStatus
     public double DownKbps { get; set; }
 
     public double UpKbps { get; set; }
+
+    /// <summary>Bytes this WAN moved since the previous counter reading (down = in, up = out),
+    /// from the router's interface counters. Null when there is no counter reading to subtract
+    /// from (SNMP off, the first reading, a counter reset) - the data-use totals then add nothing
+    /// rather than guess.</summary>
+    public long? DeltaDownBytes { get; set; }
+
+    public long? DeltaUpBytes { get; set; }
 }
 
 /// <summary>One connected client, as <c>status.client</c> reports it.</summary>

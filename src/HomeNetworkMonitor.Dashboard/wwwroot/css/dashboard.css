@@ -248,8 +248,8 @@ main{max-width:1240px;margin:0 auto;padding:18px 22px 60px;display:flex;flex-dir
    buttons big enough for a thumb (44px, the usual touch-target minimum). */
 @media (max-width: 640px){
   .top{flex-wrap:wrap;gap:10px;padding:10px 14px}
-  .tabs{order:3;width:100%;margin-left:0}
-  .tabs .tab{flex:1}
+  .tabs{order:3;width:100%;margin-left:0;flex-wrap:wrap}
+  .tabs .tab{flex:1 1 30%;padding-left:6px;padding-right:6px}
   .top-right{gap:8px}
   .tab,.ghost,.eye,button{min-height:44px}
   .eye{min-width:44px}
@@ -292,4 +292,64 @@ main{max-width:1240px;margin:0 auto;padding:18px 22px 60px;display:flex;flex-dir
   .dd-panel{width:100vw;border-left:0;padding:14px 14px 28px}
   .dd-rate b{font-size:18px}
   .dd-conns td,.dd-conns th{padding:8px 6px}
+}
+
+/* ---- health tab (js/health.js) ---- */
+#health-body{display:flex;flex-direction:column;gap:16px}
+.hl-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:12px}
+.hl-card{background:var(--panel2);border:1px solid var(--line);border-radius:12px;padding:12px 14px;min-width:0}
+.hl-head{display:flex;align-items:center;gap:4px;font-size:14px}
+.hl-head b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.hl-rtt{margin-left:auto;font:12px var(--mono);color:var(--muted)}
+.hl-sub{font-size:12px;color:var(--muted);margin-top:4px}
+.hl-detail{color:var(--muted);font-size:12px}
+.hl-uptime{display:flex;gap:16px;font-size:12px;color:var(--muted);margin:8px 0 6px}
+.hl-uptime b{color:var(--txt);font-family:var(--mono);margin-left:4px}
+.hl-strip{display:flex;gap:2px;height:18px;align-items:stretch}
+.hl-strip i{flex:1;border-radius:2px;background:var(--line)}
+.hl-strip i.s-ok{background:var(--good);opacity:.75}
+.hl-strip i.s-part{background:var(--warn)}
+.hl-strip i.s-bad{background:var(--bad)}
+.hl-pill{margin-left:auto;font-size:11px;padding:2px 8px;border-radius:999px;border:1px solid var(--line);color:var(--muted)}
+.hl-pill.ok{border-color:var(--good);color:var(--good)}
+.hl-pill.warn{border-color:var(--warn);color:var(--warn)}
+.hl-pill.bad{border-color:var(--bad);color:var(--bad)}
+.hl-rows{display:flex;flex-direction:column;gap:4px;margin:10px 0 8px;font-size:12px}
+.hl-rows div{display:flex;justify-content:space-between;gap:10px}
+.hl-rows span{color:var(--muted)}
+.hl-rows b{font-family:var(--mono);font-weight:500;text-align:right}
+.hl-cap{height:8px;border-radius:4px;background:var(--line);overflow:hidden}
+.hl-cap i{display:block;height:100%;background:var(--accent)}
+.hl-cap.ok i{background:var(--good)} .hl-cap.warn i{background:var(--warn)} .hl-cap.bad i{background:var(--bad)}
+.hl-timeline{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:8px;font-size:13px}
+.hl-timeline li{display:flex;align-items:baseline;gap:6px;flex-wrap:wrap}
+.hl-when{font:12px var(--mono);color:var(--muted);min-width:118px}
+.hl-peers{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+.hl-peer{display:inline-flex;align-items:center;padding:5px 10px;border:1px solid var(--line);border-radius:999px;font-size:13px}
+.hl-peer.off{color:var(--muted)}
+.hl-peer .hl-detail{margin-left:6px}
+.hl-peer .dot:not(.ok){background:var(--muted)}
+@media (max-width: 640px){
+  .hl-grid{grid-template-columns:1fr}
+  .hl-when{min-width:0;width:100%}
+}
+#health-body .panel-head{flex-wrap:wrap}
+
+/* ---- alerts tab (js/alerts.js) ---- */
+#alerts-body{display:flex;flex-direction:column;gap:16px}
+.al-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:12px;font-size:13px}
+.al-item{display:flex;gap:4px;align-items:flex-start}
+.al-item .dot{margin-top:5px;flex:none}
+.al-item:not(.open) .dot:not(.bad):not(.warn){background:var(--muted)}
+.al-rules{display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:12px}
+.al-rule{background:var(--panel2);border:1px solid var(--line);border-radius:12px;padding:12px 14px}
+.al-rule-h{display:flex;align-items:center;gap:4px;font-size:14px}
+.al-state{margin-left:auto;font-size:12px;color:var(--muted)}
+.al-acts{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
+.al-acts .ghost{font-size:12px;padding:6px 10px;min-height:32px}
+.al-note{margin-top:10px}
+.tab .dev-n:empty{display:none}
+@media (max-width: 640px){
+  .al-rules{grid-template-columns:1fr}
+  .al-acts .ghost{min-height:40px}
 }

@@ -15,7 +15,7 @@ namespace HomeNetworkMonitor.Database;
 public sealed class Store : IDisposable
 {
     /// <summary>The shape this build expects. Bump it, and add a step to <see cref="Migrate"/>.</summary>
-    public const int SchemaVersion = 7;
+    public const int SchemaVersion = 9;
 
     private readonly SqliteConnection _connection;
     private readonly object _gate = new();
@@ -151,6 +151,8 @@ public sealed class Store : IDisposable
             4 => SchemaV5,
             5 => SchemaV6,
             6 => SchemaV7,
+            7 => SchemaV8,
+            8 => SchemaV9,
             _ => throw new InvalidOperationException($"No migration from schema version {fromVersion}."),
         };
         command.ExecuteNonQuery();
@@ -241,6 +243,59 @@ public sealed class Store : IDisposable
             up_kbps    REAL    NOT NULL,
             PRIMARY KEY (mac, t)
         ) WITHOUT ROWID;
+        """;
+
+    /// <summary>
+    /// Version 8: the Health tab. machine_checks - one row per key machine per check (every 30 s),
+    /// up or down and how fast it answered, by the name given in Settings (the host stays in
+    /// Settings); kept <see cref="MachineCheckRetention"/>. wan_usage - bytes each way per WAN per
+    /// local day, from the router's interface counters. wan_events - each change of a WAN's state
+    /// (up, standby, down, disabled): the failover timeline.
+    /// </summary>
+    private const string SchemaV8 = """
+        CREATE TABLE IF NOT EXISTS machine_checks (
+            name    TEXT    NOT NULL,
+            t       INTEGER NOT NULL,
+            up      INTEGER NOT NULL,
+            rtt_ms  REAL,
+            PRIMARY KEY (name, t)
+        ) WITHOUT ROWID;
+        CREATE TABLE IF NOT EXISTS wan_usage (
+            wan_id      INTEGER NOT NULL,
+            day         TEXT    NOT NULL,
+            down_bytes  INTEGER NOT NULL DEFAULT 0,
+            up_bytes    INTEGER NOT NULL DEFAULT 0,
+            PRIMARY KEY (wan_id, day)
+        ) WITHOUT ROWID;
+        CREATE TABLE IF NOT EXISTS wan_events (
+            id      INTEGER PRIMARY KEY AUTOINCREMENT,
+            t       INTEGER NOT NULL,
+            wan_id  INTEGER NOT NULL,
+            name    TEXT    NOT NULL,
+            state   TEXT    NOT NULL,
+            detail  TEXT
+        );
+        CREATE INDEX IF NOT EXISTS ix_wan_events_t ON wan_events (t);
+        """;
+
+    /// <summary>
+    /// Version 9: the alerts home raised - each raise one row, cleared when it recovers. Names only.
+    /// Kept <see cref="AlertRetention"/>.
+    /// </summary>
+    private const string SchemaV9 = """
+        CREATE TABLE IF NOT EXISTS alerts (
+            id            TEXT    PRIMARY KEY,
+            key           TEXT    NOT NULL,
+            rule          TEXT    NOT NULL,
+            severity      TEXT    NOT NULL,
+            title         TEXT    NOT NULL,
+            detail        TEXT,
+            raised        INTEGER NOT NULL,
+            cleared       INTEGER,
+            clear_detail  TEXT
+        );
+        CREATE INDEX IF NOT EXISTS ix_alerts_raised ON alerts (raised DESC);
+        CREATE INDEX IF NOT EXISTS ix_alerts_open ON alerts (cleared) WHERE cleared IS NULL;
         """;
 
     private const string SchemaV5 = """
@@ -851,6 +906,244 @@ public sealed class Store : IDisposable
     public int PruneDeviceRates(long before) =>
         Execute("DELETE FROM device_rates WHERE t < @before;", ("@before", before));
 
+    // ---------------------------------------------------------------- health
+
+    /// <summary>How long key-machine checks are kept: the 7-day uptime plus a day.</summary>
+    public static readonly TimeSpan MachineCheckRetention = TimeSpan.FromDays(8);
+
+    /// <summary>How long the failover timeline is kept.</summary>
+    public static readonly TimeSpan WanEventRetention = TimeSpan.FromDays(90);
+
+    /// <summary>How long daily WAN usage is kept: a year and a bit.</summary>
+    public const int WanUsageRetentionDays = 400;
+
+    /// <summary>Stores one round of key-machine checks at <paramref name="t"/>.</summary>
+    public void AddMachineChecks(long t, IEnumerable<(string Name, bool Up, double? RttMs)> rows)
+    {
+        ArgumentNullException.ThrowIfNull(rows);
+        var list = rows.ToList();
+        if (list.Count == 0) return;
+        InTransaction(connection =>
+        {
+            using var command = connection.CreateCommand();
+            command.CommandText = "INSERT OR REPLACE INTO machine_checks (name, t, up, rtt_ms) VALUES (@name, @t, @up, @rtt)";
+            var name = command.Parameters.Add("@name", SqliteType.Text);
+            command.Parameters.AddWithValue("@t", t);
+            var up = command.Parameters.Add("@up", SqliteType.Integer);
+            var rtt = command.Parameters.Add("@rtt", SqliteType.Real);
+            foreach (var row in list)
+            {
+                name.Value = row.Name;
+                up.Value = row.Up ? 1 : 0;
+                rtt.Value = row.RttMs is { } ms ? Math.Round(ms, 1) : DBNull.Value;
+                command.ExecuteNonQuery();
+            }
+        });
+    }
+
+    /// <summary>Stores many checks at once, in one transaction (the demo's week of history).</summary>
+    public void AddMachineChecks(IEnumerable<(long T, string Name, bool Up, double? RttMs)> rows)
+    {
+        ArgumentNullException.ThrowIfNull(rows);
+        InTransaction(connection =>
+        {
+            using var command = connection.CreateCommand();
+            command.CommandText = "INSERT OR REPLACE INTO machine_checks (name, t, up, rtt_ms) VALUES (@name, @t, @up, @rtt)";
+            var name = command.Parameters.Add("@name", SqliteType.Text);
+            var t = command.Parameters.Add("@t", SqliteType.Integer);
+            var up = command.Parameters.Add("@up", SqliteType.Integer);
+            var rtt = command.Parameters.Add("@rtt", SqliteType.Real);
+            foreach (var row in rows)
+            {
+                name.Value = row.Name;
+                t.Value = row.T;
+                up.Value = row.Up ? 1 : 0;
+                rtt.Value = row.RttMs is { } ms ? Math.Round(ms, 1) : DBNull.Value;
+                command.ExecuteNonQuery();
+            }
+        });
+    }
+
+    /// <summary>One machine's checks since <paramref name="since"/>, oldest first.</summary>
+    public IReadOnlyList<(long T, bool Up, double? RttMs)> MachineChecks(string name, long since) =>
+        Query("SELECT t, up, rtt_ms FROM machine_checks WHERE name = @name AND t >= @since ORDER BY t;", r =>
+        {
+            var rows = new List<(long, bool, double?)>();
+            while (r.Read()) rows.Add((r.GetInt64(0), r.GetInt64(1) != 0, r.IsDBNull(2) ? null : r.GetDouble(2)));
+            return rows;
+        }, ("@name", name), ("@since", since));
+
+    /// <summary>One machine's share of answered checks since <paramref name="since"/>, 0 to 1, and
+    /// how many checks that was. Null share with no checks.</summary>
+    public (double? Share, long Checks) MachineUptime(string name, long since) =>
+        Query("SELECT AVG(up), COUNT(*) FROM machine_checks WHERE name = @name AND t >= @since;",
+            r => r.Read() ? (r.IsDBNull(0) ? (double?)null : r.GetDouble(0), r.GetInt64(1)) : (null, 0L),
+            ("@name", name), ("@since", since));
+
+    /// <summary>One machine's share of answered checks per bucket since <paramref name="since"/>:
+    /// (bucket start, share 0 to 1), oldest first, only the buckets that hold a check.</summary>
+    public IReadOnlyList<(long T, double Share)> MachineStrip(string name, long since, int bucketSeconds) =>
+        Query("""
+            SELECT (t / @bucket) * @bucket, AVG(up) FROM machine_checks
+            WHERE name = @name AND t >= @since GROUP BY t / @bucket ORDER BY 1;
+            """, r =>
+            {
+                var rows = new List<(long, double)>();
+                while (r.Read()) rows.Add((r.GetInt64(0), r.GetDouble(1)));
+                return rows;
+            }, ("@bucket", Math.Max(1, bucketSeconds)), ("@name", name), ("@since", since));
+
+    /// <summary>One machine's newest check, and since when it has been in that state (the first
+    /// check after the last one that differed, as far back as the checks go). Null with none.</summary>
+    public (long T, bool Up, double? RttMs, long Since)? MachineLatest(string name) =>
+        Query("""
+            WITH last AS (SELECT t, up, rtt_ms FROM machine_checks WHERE name = @name ORDER BY t DESC LIMIT 1)
+            SELECT last.t, last.up, last.rtt_ms,
+                   (SELECT MIN(c.t) FROM machine_checks c WHERE c.name = @name AND c.t >
+                        COALESCE((SELECT MAX(d.t) FROM machine_checks d WHERE d.name = @name AND d.up != last.up), -1))
+            FROM last;
+            """, r => r.Read()
+                ? ((long, bool, double?, long)?)(r.GetInt64(0), r.GetInt64(1) != 0, r.IsDBNull(2) ? null : r.GetDouble(2), r.GetInt64(3))
+                : null, ("@name", name));
+
+    /// <summary>Deletes key-machine checks older than <paramref name="before"/> (unix seconds).</summary>
+    public int PruneMachineChecks(long before) =>
+        Execute("DELETE FROM machine_checks WHERE t < @before;", ("@before", before));
+
+    /// <summary>Adds bytes to a WAN's total for one local day (yyyy-MM-dd).</summary>
+    public void AddWanUsage(int wanId, string day, long downBytes, long upBytes)
+    {
+        if (downBytes <= 0 && upBytes <= 0) return;
+        Execute("""
+            INSERT INTO wan_usage (wan_id, day, down_bytes, up_bytes) VALUES (@wan, @day, @down, @up)
+            ON CONFLICT (wan_id, day) DO UPDATE SET down_bytes = down_bytes + @down, up_bytes = up_bytes + @up;
+            """, ("@wan", wanId), ("@day", day), ("@down", Math.Max(0, downBytes)), ("@up", Math.Max(0, upBytes)));
+    }
+
+    /// <summary>Each WAN's bytes over the local days from <paramref name="fromDay"/> to
+    /// <paramref name="toDay"/> inclusive (yyyy-MM-dd, which sorts as text).</summary>
+    public IReadOnlyDictionary<int, (long Down, long Up)> WanUsage(string fromDay, string toDay) =>
+        Query("""
+            SELECT wan_id, SUM(down_bytes), SUM(up_bytes) FROM wan_usage
+            WHERE day >= @from AND day <= @to GROUP BY wan_id;
+            """, r =>
+            {
+                var map = new Dictionary<int, (long, long)>();
+                while (r.Read()) map[(int)r.GetInt64(0)] = (r.GetInt64(1), r.GetInt64(2));
+                return (IReadOnlyDictionary<int, (long, long)>)map;
+            }, ("@from", fromDay), ("@to", toDay));
+
+    /// <summary>Deletes daily WAN usage before <paramref name="beforeDay"/> (yyyy-MM-dd).</summary>
+    public int PruneWanUsage(string beforeDay) =>
+        Execute("DELETE FROM wan_usage WHERE day < @before;", ("@before", beforeDay));
+
+    /// <summary>Records a WAN's change of state.</summary>
+    public void AddWanEvent(long t, int wanId, string name, string state, string? detail) =>
+        Execute("INSERT INTO wan_events (t, wan_id, name, state, detail) VALUES (@t, @wan, @name, @state, @detail);",
+            ("@t", t), ("@wan", wanId), ("@name", name), ("@state", state), ("@detail", detail));
+
+    /// <summary>The newest recorded state of each WAN: (state, since).</summary>
+    public IReadOnlyDictionary<int, (string State, long T)> LatestWanStates() =>
+        Query("""
+            SELECT e.wan_id, e.state, e.t FROM wan_events e
+            WHERE e.id = (SELECT MAX(id) FROM wan_events x WHERE x.wan_id = e.wan_id);
+            """, r =>
+            {
+                var map = new Dictionary<int, (string, long)>();
+                while (r.Read()) map[(int)r.GetInt64(0)] = (r.GetString(1), r.GetInt64(2));
+                return (IReadOnlyDictionary<int, (string, long)>)map;
+            });
+
+    /// <summary>WAN state changes since <paramref name="since"/>, newest first, at most
+    /// <paramref name="limit"/>.</summary>
+    public IReadOnlyList<(long T, int WanId, string Name, string State, string? Detail)> WanEvents(long since, int limit) =>
+        Query("""
+            SELECT t, wan_id, name, state, detail FROM wan_events WHERE t >= @since
+            ORDER BY t DESC, id DESC LIMIT @limit;
+            """, r =>
+            {
+                var rows = new List<(long, int, string, string, string?)>();
+                while (r.Read()) rows.Add((r.GetInt64(0), (int)r.GetInt64(1), r.GetString(2), r.GetString(3), r.IsDBNull(4) ? null : r.GetString(4)));
+                return rows;
+            }, ("@since", since), ("@limit", Math.Max(1, limit)));
+
+    /// <summary>The state each WAN was in just before <paramref name="t"/>, for the timeline's
+    /// "from" on its oldest entry.</summary>
+    public string? WanStateBefore(int wanId, long t) =>
+        Query("SELECT state FROM wan_events WHERE wan_id = @wan AND t < @t ORDER BY t DESC, id DESC LIMIT 1;",
+            r => r.Read() ? r.GetString(0) : null, ("@wan", wanId), ("@t", t));
+
+    /// <summary>Deletes WAN state changes older than <paramref name="before"/> (unix seconds).</summary>
+    public int PruneWanEvents(long before) =>
+        Execute("DELETE FROM wan_events WHERE t < @before;", ("@before", before));
+
+    // ---------------------------------------------------------------- alerts
+
+    /// <summary>How long the alert history is kept.</summary>
+    public static readonly TimeSpan AlertRetention = TimeSpan.FromDays(180);
+
+    public void AddAlert(AlertRow alert) =>
+        Execute("""
+            INSERT INTO alerts (id, key, rule, severity, title, detail, raised, cleared, clear_detail)
+            VALUES (@id, @key, @rule, @severity, @title, @detail, @raised, @cleared, @clear);
+            """, ("@id", alert.Id), ("@key", alert.Key), ("@rule", alert.Rule), ("@severity", alert.Severity),
+            ("@title", alert.Title), ("@detail", alert.Detail), ("@raised", alert.Raised), ("@cleared", alert.Cleared),
+            ("@clear", alert.ClearDetail));
+
+    /// <summary>Clears an open alert. False when it was not open.</summary>
+    public bool ClearAlert(string id, long at, string? detail) =>
+        Execute("UPDATE alerts SET cleared = @at, clear_detail = @detail WHERE id = @id AND cleared IS NULL;",
+            ("@id", id), ("@at", at), ("@detail", detail)) > 0;
+
+    public IReadOnlyList<AlertRow> OpenAlerts() =>
+        Query("SELECT id, key, rule, severity, title, detail, raised, cleared, clear_detail FROM alerts WHERE cleared IS NULL ORDER BY raised;", ReadAlerts);
+
+    /// <summary>The newest raises first, at most <paramref name="limit"/>.</summary>
+    public IReadOnlyList<AlertRow> RecentAlerts(int limit) =>
+        Query("SELECT id, key, rule, severity, title, detail, raised, cleared, clear_detail FROM alerts ORDER BY raised DESC, id LIMIT @limit;",
+            ReadAlerts, ("@limit", Math.Max(1, limit)));
+
+    /// <summary>Alerts cleared at or after <paramref name="since"/> (unix seconds).</summary>
+    public IReadOnlyList<AlertRow> AlertsClearedSince(long since) =>
+        Query("SELECT id, key, rule, severity, title, detail, raised, cleared, clear_detail FROM alerts WHERE cleared >= @since ORDER BY cleared;",
+            ReadAlerts, ("@since", since));
+
+    /// <summary>How many alerts were raised at or after <paramref name="since"/>.</summary>
+    public long AlertsRaisedSince(long since) =>
+        Query("SELECT COUNT(*) FROM alerts WHERE raised >= @since;", r => { r.Read(); return r.GetInt64(0); }, ("@since", since));
+
+    public int PruneAlerts(long before) =>
+        Execute("DELETE FROM alerts WHERE raised < @before AND cleared IS NOT NULL;", ("@before", before));
+
+    private static IReadOnlyList<AlertRow> ReadAlerts(SqliteDataReader r)
+    {
+        var rows = new List<AlertRow>();
+        while (r.Read())
+            rows.Add(new AlertRow(r.GetString(0), r.GetString(1), r.GetString(2), r.GetString(3), r.GetString(4),
+                r.IsDBNull(5) ? null : r.GetString(5), r.GetInt64(6), r.IsDBNull(7) ? null : r.GetInt64(7),
+                r.IsDBNull(8) ? null : r.GetString(8)));
+        return rows;
+    }
+
+    /// <summary>The newest-first one-minute upload averages per device, for the unusual-upload rule:
+    /// each device's average over the recent window and over the baseline (the week before the last
+    /// hour), with how many minutes each holds.</summary>
+    public IReadOnlyList<(string Mac, double? RecentUp, long RecentMinutes, double? BaseUp, long BaseMinutes)> UploadBaselines(
+        long recentSince, long baseSince, long baseUntil) =>
+        Query("""
+            SELECT mac,
+                   AVG(CASE WHEN t >= @recent THEN up_kbps END), SUM(CASE WHEN t >= @recent THEN 1 ELSE 0 END),
+                   AVG(CASE WHEN t < @until THEN up_kbps END),  SUM(CASE WHEN t < @until THEN 1 ELSE 0 END)
+            FROM device_rates WHERE t >= @base GROUP BY mac;
+            """, r =>
+            {
+                var rows = new List<(string, double?, long, double?, long)>();
+                while (r.Read())
+                    rows.Add((r.GetString(0), r.IsDBNull(1) ? null : r.GetDouble(1), r.GetInt64(2),
+                        r.IsDBNull(3) ? null : r.GetDouble(3), r.GetInt64(4)));
+                return rows;
+            }, ("@recent", recentSince), ("@base", baseSince), ("@until", baseUntil));
+
     // ---------------------------------------------------------------- push history
 
     /// <summary>
@@ -891,6 +1184,10 @@ public sealed class Store : IDisposable
 }
 
 /// <summary>One row of the device inventory.</summary>
+/// <summary>One alert home raised. Times in unix seconds; names only.</summary>
+public sealed record AlertRow(string Id, string Key, string Rule, string Severity, string Title, string? Detail,
+    long Raised, long? Cleared, string? ClearDetail);
+
 public sealed record DeviceRow(
     string Mac,
     string? Name,

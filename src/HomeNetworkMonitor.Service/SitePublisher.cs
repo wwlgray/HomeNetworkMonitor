@@ -168,6 +168,24 @@ public sealed class SitePublisher : IDisposable
     /// <see cref="PushKinds.LinkLiveSeconds"/> seconds.</summary>
     public void UseRadios(RadioPoller radios) => _radios = radios;
 
+    private HealthReport? _health;
+
+    /// <summary>Whether the site's last answer said it takes health pushes.</summary>
+    private bool _siteAcceptsHealth;
+
+    /// <summary>The Health tab's source: with it, every snapshot tick also pushes the tab to a
+    /// site that takes it.</summary>
+    public void UseHealth(HealthReport health) => _health = health;
+
+    private AlertEngine? _alerts;
+
+    /// <summary>Whether the site's last answer said it takes alert pushes.</summary>
+    private bool _siteAcceptsAlerts;
+
+    /// <summary>The alerts' source: with it, every snapshot tick also pushes the open and recently
+    /// cleared alerts to a site that takes them, and rule changes asked for on the site are applied.</summary>
+    public void UseAlerts(AlertEngine alerts) => _alerts = alerts;
+
     /// <summary>True while the site's last answer said someone has its Link tab open.</summary>
     public bool SiteLinkViewer { get { lock (_gate) return _siteLinkViewer; } }
 
@@ -378,6 +396,26 @@ public sealed class SitePublisher : IDisposable
             return;
         }
 
+        // The alerts ride with every snapshot too: every open one and those cleared lately, so a
+        // missed push changes nothing - the next one carries the same picture.
+        bool alertsOn;
+        lock (_gate) alertsOn = _siteAcceptsAlerts;
+        if (alertsOn && _alerts is { } engine)
+        {
+            try { await SendAsync(PushKinds.Alerts, PushPayloadJson.Write(engine.BuildPush(now)), url, key, cancellation); }
+            catch (Exception ex) when (ex is not OperationCanceledException) { NoteFailure(PushKinds.Alerts, $"alerts: {ex.Message}"); }
+        }
+
+        // The Health tab rides with every snapshot (30 s, the key machines' check interval), to a
+        // site that takes it. Names only: no host, no address. A failure waits for the next tick.
+        bool health;
+        lock (_gate) health = _siteAcceptsHealth;
+        if (health && _health is { } report)
+        {
+            try { await SendAsync(PushKinds.Health, PushPayloadJson.Write(report.Build(now)), url, key, cancellation); }
+            catch (Exception ex) when (ex is not OperationCanceledException) { NoteFailure(PushKinds.Health, $"health: {ex.Message}"); }
+        }
+
         // Then the addresses: the one payload that carries IPs and MACs. It goes when the
         // inventory changed since the last successful send, and otherwise at most every five
         // minutes. A failed send leaves the list unmarked, so the next tick retries it.
@@ -453,8 +491,14 @@ public sealed class SitePublisher : IDisposable
                 _siteAcceptsLink = answer.AcceptsLink;
                 _siteLinkViewer = answer.LinkViewerActive;
                 _siteAcceptsDevice = answer.AcceptsDevice;
+                _siteAcceptsHealth = answer.AcceptsHealth;
+                _siteAcceptsAlerts = answer.AcceptsAlerts;
                 _siteDeviceViewers = [.. (answer.DeviceViewers ?? []).Take(DeviceDetailLimits.MaxDevicesPerPush)];
             }
+            // Rule changes asked for on the website: off, on, snoozed.
+            if (_alerts is { } alertEngine)
+                foreach (var change in (answer.AlertRuleChanges ?? []).Take(AlertRules.All.Count * 2))
+                    alertEngine.Apply(change, DateTimeOffset.UtcNow);
             if (answerRequests)
                 foreach (var request in answer.HistoryRequests) await AnswerHistoryAsync(request, url, privateKeyPem, cancellation);
             return true;
