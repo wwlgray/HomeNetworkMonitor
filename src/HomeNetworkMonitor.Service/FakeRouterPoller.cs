@@ -34,6 +34,7 @@ public sealed class FakeRouterPoller : IDisposable
     {
         _store = store ?? throw new ArgumentNullException(nameof(store));
         _inventory = inventory ?? throw new ArgumentNullException(nameof(inventory));
+        Rates = new DeviceRates(store);
         _loop = Task.Run(() => LoopAsync(_stop.Token));
     }
 
@@ -67,6 +68,9 @@ public sealed class FakeRouterPoller : IDisposable
         get { lock (_gate) return _last; }
     }
 
+    /// <summary>Each device's speed, from every good poll: the device panel's charts.</summary>
+    public DeviceRates Rates { get; }
+
     /// <summary>How the polls are going, for the health page.</summary>
     public PollHealth Health
     {
@@ -91,6 +95,9 @@ public sealed class FakeRouterPoller : IDisposable
                     // The same fold a real poll runs: sightings in, stale devices offline, and the
                     // trusted names (shared-name guard applied) remembered for display.
                     _inventory.ApplyClients(state.Clients, state.Updated ?? DateTimeOffset.UtcNow);
+                    // Each client's speed, for the device panel. A good poll only: a failed one
+                    // that leans on the last good picture would repeat old speeds as new.
+                    Rates.Record(state.Clients, DateTimeOffset.UtcNow);
                 }
                 _firstPoll.Set();
                 if (_frozen) break; // the test's deterministic snapshot; one poll, no more

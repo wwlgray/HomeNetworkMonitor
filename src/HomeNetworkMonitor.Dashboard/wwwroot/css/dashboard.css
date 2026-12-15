@@ -260,3 +260,36 @@ main{max-width:1240px;margin:0 auto;padding:18px 22px 60px;display:flex;flex-dir
   .map-panel{width:calc(100vw - 20px);margin-left:calc(50% - 50vw + 10px)}
   .map-panel .map-wrap{height:300px}
 }
+
+/* ---- device panel (js/device.js): a drawer on the right; the whole screen on a phone ---- */
+.clickable{cursor:pointer}
+.bar.clickable:hover .nm,#inv-table tr.clickable:hover .dev-name{color:var(--accent)}
+.dd-backdrop{position:fixed;inset:0;z-index:70;background:color-mix(in srgb,var(--shadow) 45%,transparent)}
+.dd-panel{position:fixed;top:0;right:0;bottom:0;z-index:71;width:min(620px,100vw);overflow:auto;
+  background:var(--panel);border-left:1px solid var(--line2);padding:18px 20px 28px;
+  box-shadow:-12px 0 40px color-mix(in srgb,var(--shadow) 55%,transparent)}
+.dd-backdrop[hidden],.dd-panel[hidden]{display:none!important}
+.dd-head{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;margin-bottom:12px}
+.dd-head h2{margin:0;font-size:18px;word-break:break-word}
+.dd-sub{font-size:12px;color:var(--muted);margin-top:4px}
+.dd-addr{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-bottom:12px;font-size:12px;color:var(--muted)}
+.dd-addr .val{font:12px var(--mono);color:var(--txt);background:var(--panel2);border:1px solid var(--line);border-radius:6px;padding:3px 8px}
+.dd-now{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:6px}
+.dd-rate{background:var(--panel2);border:1px solid var(--line);border-radius:12px;padding:10px 12px}
+.dd-rate .lbl{display:block;font-size:10px;letter-spacing:.14em;text-transform:uppercase;color:var(--muted)}
+.dd-rate b{font:600 22px var(--mono)}
+.dd-rate b.cyan{color:var(--accent)} .dd-rate b.magenta{color:var(--accent2)}
+.dd-age{font-size:11px;color:var(--muted);margin:0 0 12px}
+.dd-panel .windows{margin-bottom:8px}
+.dd-chart{width:100%;height:200px;display:block}
+.dd-panel h3{font-size:11px;letter-spacing:.14em;text-transform:uppercase;color:var(--muted);margin:18px 0 6px;font-weight:600;
+  display:flex;justify-content:space-between;gap:8px}
+.dd-host{font-weight:600}
+.dd-place,.dd-port-sub{font-size:11px;color:var(--muted)}
+.dd-note{margin:12px 0;padding:10px 12px;border:1px solid var(--line2);border-radius:10px;font-size:13px;color:var(--muted)}
+.dd-note[hidden]{display:none}
+@media (max-width: 640px){
+  .dd-panel{width:100vw;border-left:0;padding:14px 14px 28px}
+  .dd-rate b{font-size:18px}
+  .dd-conns td,.dd-conns th{padding:8px 6px}
+}

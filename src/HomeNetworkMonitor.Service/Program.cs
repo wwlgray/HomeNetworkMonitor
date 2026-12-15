@@ -221,6 +221,7 @@ if (demoMode)
     routerPoller.UseFake(() => demo.Poll());
     radioPoller.UseFake(DemoData.LinkReading);
     if (store.LatestRadioSamples().Count == 0) demo.SeedLink(DateTimeOffset.UtcNow);
+    demo.SeedDeviceRates(DateTimeOffset.UtcNow);
     Console.WriteLine("Demo mode: synthetic data. This run writes only to its own data directory.");
 
     // A demo database has no admin yet, and the login page says so. Seed a throwaway admin so the
@@ -523,6 +524,26 @@ app.MapGet("/api/link", (Store store, RadioPoller radios, string? window, string
 
 app.MapGet("/api/devices/ips", (Store store, HttpContext context) =>
     DashboardApi.MapIpEndpoint(store, context)).RequireAuthorization();
+
+// The device panel: one device by its opaque key - its speed now and its charts (the router's
+// per-client speeds) and its current connections (NetFlow). No IP and no MAC in the answer; the
+// remote hosts go by their opaque keys.
+app.MapGet("/api/device", (HttpContext context, Store store, DeviceInventory inventory, FakeRouterPoller poller, string? key) =>
+{
+    context.Response.Headers.CacheControl = "no-store";
+    return DashboardApi.DeviceDetailJson(DeviceDetailApi.Build(store, inventory, poller, key, DateTimeOffset.UtcNow));
+}).RequireAuthorization();
+
+// The device panel's eye button: one IP or one MAC of one device, per click - the same contract
+// as the website's reveal endpoint, so the shared front end calls either the same way.
+app.MapGet("/api/devices/reveal", (HttpContext context, Store store, string? kind, string? device) =>
+{
+    context.Response.Headers.CacheControl = "no-store";
+    if (kind is not ("ip" or "mac") || !HomeNetworkMonitor.Core.DeviceDetailLimits.IsDeviceKey(device)) return Results.BadRequest();
+    return DeviceDetailApi.Reveal(store, kind, device) is { } value
+        ? Results.Json(new { kind, device, value })
+        : Results.NotFound();
+}).RequireAuthorization();
 
 app.Run();
 return 0;

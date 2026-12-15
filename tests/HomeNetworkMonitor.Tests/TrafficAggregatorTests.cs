@@ -65,6 +65,20 @@ public class TrafficAggregatorTests : IDisposable
     }
 
     [Fact]
+    public void A_lookup_that_finds_nothing_never_blanks_a_known_place()
+    {
+        // The aggregator is built first (it reads the known remotes once), then a row lands that
+        // it did not know about - the demo's seed, an import. No GeoIP files here, so the lookup
+        // for the first flow finds nothing; the row's place and company must survive it.
+        var aggregator = new TrafficAggregator(_store, _geo);
+        _store.Execute("INSERT INTO remotes (ip, cc, country, city, org) VALUES ('93.184.216.34', 'US', 'United States', 'Ashburn', 'Example Org');");
+        aggregator.Add(Record("192.168.50.23", "93.184.216.34"), DateTimeOffset.UtcNow);
+        var (cc, org) = _store.Query("SELECT cc, org FROM remotes WHERE ip='93.184.216.34';",
+            r => { r.Read(); return (r.GetString(0), r.GetString(1)); });
+        Assert.Equal(("US", "Example Org"), (cc, org));
+    }
+
+    [Fact]
     public void Non_tcp_udp_ports_fold_to_zero()
     {
         var aggregator = new TrafficAggregator(_store, _geo);

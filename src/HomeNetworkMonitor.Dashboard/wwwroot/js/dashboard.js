@@ -206,9 +206,13 @@
   // text is what the row shows on the right; value is the number the bar is drawn from. (They
   // were one argument, and every caller passed the formatted text, so the width was NaN% and
   // every bar drew full width.)
-  function barRow(label, text, value, max, cls, sub) {
+  // A row with a device key opens the device panel (js/device.js) on click; nm is its name.
+  function barRow(label, text, value, max, cls, sub, device) {
     const pct = max > 0 && Number.isFinite(value) ? Math.min(100, Math.max(2, (value / max) * 100)) : 2;
-    return `<div class="bar"><div class="lbl"><span class="nm">${label}</span><span class="vl">${text}</span></div>
+    const open = device && device.key
+      ? ` clickable" data-device="${esc(device.key)}" data-name="${esc(device.name || "")}" tabindex="0" role="button`
+      : "";
+    return `<div class="bar${open}"><div class="lbl"><span class="nm">${label}</span><span class="vl">${text}</span></div>
       <div class="track"><div class="fill ${cls}" style="width:${pct}%"></div></div>
       ${sub ? `<div class="sub">${sub}</div>` : ""}</div>`;
   }
@@ -219,7 +223,7 @@
     const devMax = d3.max(devs, d => d.up + d.down) || 1;
     $("#dev-bars").innerHTML = devs.length
       ? devs.map(d => barRow(esc(d.name || "Unknown device"), bytes(d.up + d.down), d.up + d.down, devMax, "",
-          `${fmt(d.flows)} flows · ${d.remotes} host${d.remotes === 1 ? "" : "s"}`)).join("")
+          `${fmt(d.flows)} flows · ${d.remotes} host${d.remotes === 1 ? "" : "s"}`, { key: d.device_key, name: d.name })).join("")
       : `<div class="empty">No devices talked in this window.</div>`;
     $("#devices-sub").textContent = `${devs.length} shown`;
 
@@ -236,8 +240,8 @@
       return age > 86400 && age < 7 * 86400 && d.first_seen < now - 7 * 86400;
     }).slice(0, 6);
     let html = "";
-    for (const d of news) html += barRow(esc(d.name || "Unknown device"), "new", 1, 1, "green", `first seen ${ago(d.first_seen)}`);
-    for (const d of returning) html += barRow(esc(d.name || "Unknown device"), "returning", 1, 1, "amber", `last seen ${ago(d.last_seen)}`);
+    for (const d of news) html += barRow(esc(d.name || "Unknown device"), "new", 1, 1, "green", `first seen ${ago(d.first_seen)}`, { key: d.device_key, name: d.name });
+    for (const d of returning) html += barRow(esc(d.name || "Unknown device"), "returning", 1, 1, "amber", `last seen ${ago(d.last_seen)}`, { key: d.device_key, name: d.name });
     $("#new-bars").innerHTML = html || `<div class="empty">Nothing new in the last 30 days.</div>`;
 
     // Companies
@@ -367,7 +371,9 @@
       : rows.sort((a, b) => (b.last_seen || 0) - (a.last_seen || 0));
     $("#inv-col-now").textContent = D.tab === "online" ? "Traffic now" : "Last seen";
     const canEdit = !!HNM.edit;
-    $("#inv-table tbody").innerHTML = rows.map(d => `<tr data-key="${esc(d.device_key || "")}">
+    // A row with a key opens the device panel on click (js/device.js); the Edit button does not.
+    $("#inv-table tbody").innerHTML = rows.map(d => `<tr data-key="${esc(d.device_key || "")}"${d.device_key
+        ? ` class="clickable" data-device="${esc(d.device_key)}" data-name="${esc(devName(d))}" tabindex="0"` : ""}>
       <td><span class="dot ${d.online ? "ok" : "bad"}"></span><span class="dev-name">${esc(devName(d))}</span>
         ${d.name && d.vendor ? `<div class="dev-vendor">${esc(d.vendor)}</div>` : ""}</td>
       <td>${(d.tags || []).map(t => `<span class="tag">${esc(t)}</span>`).join(" ")}</td>

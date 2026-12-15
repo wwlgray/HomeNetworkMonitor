@@ -418,6 +418,35 @@ public sealed class DemoData : IDisposable
             }
     }
 
+    /// <summary>
+    /// A day of per-minute speeds for the ten demo clients, the shape the router poll leaves in
+    /// device_rates, so the device panel's 1-hour and 24-hour charts have something to draw. Busy
+    /// in the evening, quiet at night, like the seeded traffic. Skipped when the table already
+    /// holds rows older than an hour - a restart. The newest minutes do not count: the poller
+    /// may have written its first minute before this runs.
+    /// </summary>
+    public void SeedDeviceRates(DateTimeOffset now)
+    {
+        var existing = _store.Query("SELECT COUNT(*) FROM device_rates WHERE t < @before;",
+            r => { r.Read(); return r.GetInt64(0); }, ("@before", now.ToUnixTimeSeconds() - 3600));
+        if (existing > 0) return;
+        var end = now.ToUnixTimeSeconds() / 60 * 60;
+        for (var t = end - 86400; t < end; t += 60)
+        {
+            var hourOfDay = (int)(t % 86400) / 3600;
+            var dayFactor = hourOfDay >= 18 || (hourOfDay >= 7 && hourOfDay <= 9) ? 1.6 : 0.4;
+            var rows = new List<(string, double, double)>();
+            for (var i = 0; i < Clients.Length; i++)
+            {
+                var (_, _, _, baseKbps) = Clients[i];
+                var spike = (t / 300 + i) % 9 == 0 ? 3.0 : 1.0;
+                var d = Math.Max(0, Gaussian(baseKbps, baseKbps * 0.4)) * dayFactor * spike;
+                rows.Add((DemoMac(i), d, d * (0.05 + _random.NextDouble() * 0.2)));
+            }
+            _store.AddDeviceRates(t, rows);
+        }
+    }
+
     public RouterState Poll()
     {
         var tick = Environment.TickCount / 5000;

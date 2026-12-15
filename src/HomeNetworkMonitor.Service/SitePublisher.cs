@@ -114,6 +114,49 @@ public sealed class SitePublisher : IDisposable
         _http = http ?? new HttpClient { Timeout = TimeSpan.FromSeconds(20) };
         _loop = Task.Run(() => LoopAsync(_stop.Token));
         _linkLoop = Task.Run(() => LinkLiveLoopAsync(_stop.Token));
+        _deviceLoop = Task.Run(() => DeviceLoopAsync(_stop.Token));
+    }
+
+    private readonly Task _deviceLoop;
+    private IReadOnlyList<string> _siteDeviceViewers = [];
+    private bool _siteAcceptsDevice;
+
+    /// <summary>The device keys the site's last answer said someone is looking at.</summary>
+    public IReadOnlyList<string> SiteDeviceViewers { get { lock (_gate) return _siteDeviceViewers; } }
+
+    private async Task DeviceLoopAsync(CancellationToken cancellation)
+    {
+        while (!cancellation.IsCancellationRequested)
+        {
+            try { await Task.Delay(TimeSpan.FromSeconds(DeviceDetailLimits.PushSeconds), cancellation); }
+            catch (OperationCanceledException) { break; }
+            try { await DeviceTickAsync(cancellation); }
+            catch (OperationCanceledException) { break; }
+            catch { /* a failed device push is skipped; the next tick tries again */ }
+        }
+    }
+
+    /// <summary>
+    /// One device push, when the site says someone has a device panel open: the detail of each
+    /// device it names, the same answer home's own /api/device gives. A key home does not know is
+    /// skipped. Internal so a test drives it without the clock.
+    /// </summary>
+    internal async Task<bool> DeviceTickAsync(CancellationToken cancellation)
+    {
+        string url, key;
+        IReadOnlyList<string> viewers;
+        bool accepts;
+        lock (_gate) { url = _url; key = _privateKeyPem; viewers = _siteDeviceViewers; accepts = _siteAcceptsDevice; }
+        if (!accepts || viewers.Count == 0 || url.Length == 0) return false;
+        var now = DateTimeOffset.UtcNow;
+        var details = viewers.Where(DeviceDetailLimits.IsDeviceKey).Distinct(StringComparer.Ordinal)
+            .Take(DeviceDetailLimits.MaxDevicesPerPush)
+            .Select(k => DeviceDetailApi.Build(_store, _inventory, _poller, k, now))
+            .OfType<DeviceDetail>()
+            .ToList();
+        if (details.Count == 0) return false;
+        return await SendAsync(PushKinds.Device, PushPayloadJson.Write(new DevicePush { Devices = details }), url, key,
+            cancellation, answerRequests: false);
     }
 
     private readonly Task _linkLoop;
@@ -409,6 +452,8 @@ public sealed class SitePublisher : IDisposable
                 _siteAcceptsBackfill = answer.AcceptsBackfill;
                 _siteAcceptsLink = answer.AcceptsLink;
                 _siteLinkViewer = answer.LinkViewerActive;
+                _siteAcceptsDevice = answer.AcceptsDevice;
+                _siteDeviceViewers = [.. (answer.DeviceViewers ?? []).Take(DeviceDetailLimits.MaxDevicesPerPush)];
             }
             if (answerRequests)
                 foreach (var request in answer.HistoryRequests) await AnswerHistoryAsync(request, url, privateKeyPem, cancellation);
@@ -1110,6 +1155,7 @@ public sealed class SitePublisher : IDisposable
         _stop.Cancel();
         try { _loop.Wait(TimeSpan.FromSeconds(5)); } catch { /* shutting down */ }
         try { _linkLoop.Wait(TimeSpan.FromSeconds(5)); } catch { /* shutting down */ }
+        try { _deviceLoop.Wait(TimeSpan.FromSeconds(5)); } catch { /* shutting down */ }
         _stop.Dispose();
         _http.Dispose();
     }

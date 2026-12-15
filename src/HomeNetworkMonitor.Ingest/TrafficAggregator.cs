@@ -71,9 +71,17 @@ public sealed class TrafficAggregator
             if (_knownRemotes.Add(remote))
             {
                 var geo = _geo.Lookup(remote);
+                // A lookup that finds nothing (no GeoIP files yet, or an address they do not
+                // cover) never blanks what the row already holds - the demo's seeded places, or
+                // an imported row the set above did not know about.
                 _store.Execute("""
-                    INSERT OR REPLACE INTO remotes (ip, cc, country, city, lat, lon, asn, org)
+                    INSERT INTO remotes (ip, cc, country, city, lat, lon, asn, org)
                     VALUES (@ip, @cc, @country, @city, @lat, @lon, @asn, @org)
+                    ON CONFLICT(ip) DO UPDATE SET
+                        cc = COALESCE(excluded.cc, remotes.cc), country = COALESCE(excluded.country, remotes.country),
+                        city = COALESCE(excluded.city, remotes.city), lat = COALESCE(excluded.lat, remotes.lat),
+                        lon = COALESCE(excluded.lon, remotes.lon), asn = COALESCE(excluded.asn, remotes.asn),
+                        org = COALESCE(excluded.org, remotes.org)
                     """,
                     ("@ip", remote), ("@cc", geo.Cc), ("@country", geo.Country), ("@city", geo.City),
                     ("@lat", geo.Lat), ("@lon", geo.Lon), ("@asn", geo.Asn), ("@org", geo.Org));

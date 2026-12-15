@@ -15,7 +15,7 @@ namespace HomeNetworkMonitor.Database;
 public sealed class Store : IDisposable
 {
     /// <summary>The shape this build expects. Bump it, and add a step to <see cref="Migrate"/>.</summary>
-    public const int SchemaVersion = 6;
+    public const int SchemaVersion = 7;
 
     private readonly SqliteConnection _connection;
     private readonly object _gate = new();
@@ -150,6 +150,7 @@ public sealed class Store : IDisposable
             3 => SchemaV4,
             4 => SchemaV5,
             5 => SchemaV6,
+            6 => SchemaV7,
             _ => throw new InvalidOperationException($"No migration from schema version {fromVersion}."),
         };
         command.ExecuteNonQuery();
@@ -224,6 +225,22 @@ public sealed class Store : IDisposable
             eth_mbps       INTEGER,
             PRIMARY KEY (radio, end_name, t)
         );
+        """;
+
+    /// <summary>
+    /// Version 7: each device's speed, from the router's per-client speeds (status.client): one row
+    /// per device per minute it was on the router's list, the minute's average in kbps. Keyed by
+    /// MAC like the inventory; it never leaves home as a MAC - the device panel reads it by the
+    /// device key. Kept <see cref="DeviceRateRetention"/>: the panel's longest chart is a day.
+    /// </summary>
+    private const string SchemaV7 = """
+        CREATE TABLE IF NOT EXISTS device_rates (
+            mac        TEXT    NOT NULL,
+            t          INTEGER NOT NULL,
+            down_kbps  REAL    NOT NULL,
+            up_kbps    REAL    NOT NULL,
+            PRIMARY KEY (mac, t)
+        ) WITHOUT ROWID;
         """;
 
     private const string SchemaV5 = """
@@ -780,6 +797,59 @@ public sealed class Store : IDisposable
                 r.IsDBNull(r.GetOrdinal("uptime_s")) ? null : r.GetInt64(r.GetOrdinal("uptime_s")), I("eth_mbps")));
         return rows;
     }
+
+    // ---------------------------------------------------------------- device speeds
+
+    /// <summary>How long the per-minute device speeds are kept. The device panel's longest chart is
+    /// 24 hours; a week leaves room to look back without the table growing for ever.</summary>
+    public static readonly TimeSpan DeviceRateRetention = TimeSpan.FromDays(7);
+
+    /// <summary>Stores one minute's average speed for each device. A second write for the same
+    /// device and minute replaces the first.</summary>
+    public void AddDeviceRates(long minute, IEnumerable<(string Mac, double DownKbps, double UpKbps)> rows)
+    {
+        ArgumentNullException.ThrowIfNull(rows);
+        var list = rows.ToList();
+        if (list.Count == 0) return;
+        InTransaction(connection =>
+        {
+            using var command = connection.CreateCommand();
+            command.CommandText = """
+                INSERT OR REPLACE INTO device_rates (mac, t, down_kbps, up_kbps) VALUES (@mac, @t, @down, @up)
+                """;
+            var mac = command.Parameters.Add("@mac", SqliteType.Text);
+            command.Parameters.AddWithValue("@t", minute);
+            var down = command.Parameters.Add("@down", SqliteType.Real);
+            var up = command.Parameters.Add("@up", SqliteType.Real);
+            foreach (var row in list)
+            {
+                mac.Value = row.Mac;
+                down.Value = Math.Round(row.DownKbps, 1);
+                up.Value = Math.Round(row.UpKbps, 1);
+                command.ExecuteNonQuery();
+            }
+        });
+    }
+
+    /// <summary>One device's speed since <paramref name="since"/>, averaged into buckets of
+    /// <paramref name="bucketSeconds"/>: (bucket start, down kbps, up kbps), oldest first. Only the
+    /// buckets that hold a reading; the caller fills the gaps.</summary>
+    public IReadOnlyList<(long T, double DownKbps, double UpKbps)> DeviceRateSeries(string mac, long since, int bucketSeconds) =>
+        Query("""
+            SELECT (t / @bucket) * @bucket, AVG(down_kbps), AVG(up_kbps)
+            FROM device_rates WHERE mac = @mac AND t >= @since
+            GROUP BY t / @bucket ORDER BY 1;
+            """, r =>
+            {
+                var rows = new List<(long, double, double)>();
+                while (r.Read()) rows.Add((r.GetInt64(0), r.GetDouble(1), r.GetDouble(2)));
+                return rows;
+            }, ("@bucket", Math.Max(1, bucketSeconds)), ("@mac", mac), ("@since", since));
+
+    /// <summary>Deletes device speeds older than <paramref name="before"/> (unix seconds). Returns
+    /// how many rows went.</summary>
+    public int PruneDeviceRates(long before) =>
+        Execute("DELETE FROM device_rates WHERE t < @before;", ("@before", before));
 
     // ---------------------------------------------------------------- push history
 

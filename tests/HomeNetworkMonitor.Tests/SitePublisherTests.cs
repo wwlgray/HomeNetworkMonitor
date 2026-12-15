@@ -1043,6 +1043,44 @@ public class SitePublisherTests : IDisposable
     }
 
     [Fact]
+    public async Task A_watched_device_goes_up_every_few_seconds_by_key_and_never_with_an_address()
+    {
+        Seed();
+        var key = DeviceKeys.For(_store, DemoData.DemoMac(0));
+        string[] viewers = [key, "0123456789abcdef"]; // the second is a key home does not know
+        _site.Answer = _ => new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent(JsonSerializer.Serialize(new PushResponse { AcceptsDevice = true, DeviceViewers = viewers }),
+                Encoding.UTF8, "application/json"),
+        };
+        _store.SetSetting(SettingsStore.SiteUrlKey, "https://example.com");
+        using var publisher = SeededPublisher();
+        publisher.ApplySettings();
+
+        // Nothing goes up until the site has named a device.
+        Assert.False(await publisher.DeviceTickAsync(CancellationToken.None));
+        await publisher.TickForTestAsync(CancellationToken.None);
+        Assert.Equal(viewers, publisher.SiteDeviceViewers);
+
+        Assert.True(await publisher.DeviceTickAsync(CancellationToken.None));
+        var push = _site.Received.Last(r => r.Kind == PushKinds.Device);
+        var sent = PushPayloadJson.Read<DevicePush>(JsonNode.Parse(push.Body)!["payload"]!.GetValue<string>())!;
+        var detail = Assert.Single(sent.Devices); // the unknown key is skipped
+        Assert.Equal(key, detail.DeviceKey);
+        Assert.NotEmpty(detail.Connections);
+        Assert.All(detail.Connections, c => Assert.Matches("^[0-9a-f]{16}$", c.RemoteKey));
+        Assert.DoesNotMatch(@"\b192\.168\.50\.\d+\b", push.Body);
+        Assert.DoesNotMatch(@"(?i)\baabbcc0000[0-9a-f]{2}\b", push.Body);
+
+        // The viewer closes the panel: the next answer names nobody, and the pushes stop.
+        viewers = [];
+        Assert.True(await publisher.DeviceTickAsync(CancellationToken.None));
+        var before = _site.Received.Count;
+        Assert.False(await publisher.DeviceTickAsync(CancellationToken.None));
+        Assert.Equal(before, _site.Received.Count);
+    }
+
+    [Fact]
     public async Task A_push_that_fails_is_counted_and_the_last_error_shown()
     {
         _site.Answer = _ => new HttpResponseMessage(HttpStatusCode.InternalServerError)

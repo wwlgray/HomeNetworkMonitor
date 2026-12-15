@@ -116,6 +116,9 @@ public static class DashboardApi
             }, args);
         var devices = deviceRows.Select(d => new DeviceStat
         {
+            // The opaque key, so a click on the row opens the device panel. Not an address.
+            DeviceKey = store.DeviceForIp(d.Lan) is { } owner && !Store.IsLegacyDeviceKey(owner)
+                        && DeviceInventory.NormalizeMac(owner) is not null ? DeviceKeys.For(store, owner) : null,
             Name = inventory.NameOf(d.Lan),
             Up = d.Up, Down = d.Down, Flows = d.Flows, Remotes = d.Remotes,
         }).ToList();
@@ -351,6 +354,12 @@ public static class DashboardApi
         public RouterView Router { get; init; } = new();
     }
 
+    /// <summary>The device panel's answer: the detail in the push payloads' own JSON (snake_case by
+    /// attribute), so the page reads home's answer and the site's copy the same way. 404 when the
+    /// key names no device.</summary>
+    public static IResult DeviceDetailJson(DeviceDetail? detail) =>
+        detail is null ? Results.NotFound() : Results.Json(detail, PushPayloadJson.Options);
+
     // ---------------------------------------------------------------- the eye-button endpoint
 
     /// <summary>
@@ -464,6 +473,8 @@ public static class DashboardApi
 
     public sealed class DeviceStat
     {
+        /// <summary>The device's opaque key, when the row's address belongs to a known device.</summary>
+        public string? DeviceKey { get; init; }
         public string? Name { get; init; }
         public long Up { get; init; }
         public long Down { get; init; }

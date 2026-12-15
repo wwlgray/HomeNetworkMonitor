@@ -45,6 +45,12 @@ public static class PushKinds
     /// <summary>How often the link's readings are pushed while the site's Link tab is open.</summary>
     public const int LinkLiveSeconds = 2;
 
+    /// <summary>The detail of the devices someone on the site is looking at (see
+    /// <see cref="DevicePush"/>). Sent only to a site that says it accepts it
+    /// (<see cref="PushResponse.AcceptsDevice"/>), and only for the keys it names
+    /// (<see cref="PushResponse.DeviceViewers"/>).</summary>
+    public const string Device = "device";
+
     /// <summary>A backfill window: older history goes in hours, which is what the 7- and 30-day
     /// views draw, and keeps thirty days to 720 windows.</summary>
     public const int BackfillWindowSeconds = 3600;
@@ -442,6 +448,16 @@ public sealed record PushResponse
     /// <see cref="LinkPush.Live"/>, until an answer says the viewer has gone.</summary>
     [JsonPropertyName("link_viewer_active")]
     public bool LinkViewerActive { get; init; }
+
+    /// <summary>True when the site takes <see cref="PushKinds.Device"/> pushes.</summary>
+    [JsonPropertyName("accepts_device")]
+    public bool AcceptsDevice { get; init; }
+
+    /// <summary>The device keys someone on the site has open in the device panel right now (at
+    /// most <see cref="DeviceDetailLimits.MaxDevicesPerPush"/>). Home pushes their detail every
+    /// <see cref="DeviceDetailLimits.PushSeconds"/> seconds until an answer stops naming them.</summary>
+    [JsonPropertyName("device_viewers")]
+    public IReadOnlyList<string> DeviceViewers { get; init; } = [];
 }
 
 /// <summary>The radio link's newest reading of each end. A radio is "a" or "b" and an end is
