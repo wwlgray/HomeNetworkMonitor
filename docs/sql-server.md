@@ -91,6 +91,12 @@ Only requests carrying the module's pairing token are accepted. Plain http is re
 port 443 (`Site__HttpsPort` changes it). The push signature covers the request body only, so the
 proxy cannot affect it.
 
+Keep the pool running. The site does work between requests - it raises "Home has gone quiet"
+when pushes stop, mails alerts and prunes old data - and an idle timeout stops it exactly when home
+goes quiet, so that alert never fires. Set the pool's idle timeout to 0 (or its start mode to
+AlwaysRunning) where the host allows it. The site logs a warning with its uptime whenever the host
+asks it to stop.
+
 Give the application pool's identity write access to the site's `App_Data` folder: the sign-in
 keys and the daily log (`App_Data\logs\site-yyyyMMdd.log`, warnings and errors, kept 14 days)
 live there. `/healthz` answers `storage: false` when it cannot write.

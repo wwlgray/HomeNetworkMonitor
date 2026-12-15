@@ -126,6 +126,12 @@ var app = builder.Build();
 await SiteDatabase.PrepareAsync(app.Services, site.Provider, contentRoot, app.Logger);
 if (SiteDatabase.FallbackWarning(site.Provider, site.PublicUrl, SiteDatabase.UnderIis()) is { } fallback)
     app.Logger.LogWarning("{Warning}", fallback);
+// When the host asks the site to stop (an idle timeout, a recycle, a publish), say so with the
+// uptime: on a shared host that is how an idle pool shows, and the "home has gone quiet" alert only
+// runs while the site does. A process that is killed outright logs nothing - that is the difference.
+var startedAt = DateTime.UtcNow;
+app.Lifetime.ApplicationStopping.Register(() =>
+    app.Logger.LogWarning("Site stopping after {Minutes:0.0} minutes (asked by the host).", (DateTime.UtcNow - startedAt).TotalMinutes));
 if (!DataFolder.IsWritable(dataDirectory))
     app.Logger.LogError("The data folder is not writable: sign-ins will not survive a restart and there is no log file. Give the site's account write access to {Folder}.", dataDirectory);
 
