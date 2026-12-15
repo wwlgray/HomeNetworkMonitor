@@ -69,7 +69,7 @@ public sealed class AccountController(
 
     private ViewResult LoginView(string? returnUrl, string? error, bool noAdmin)
     {
-        Response.Headers.CacheControl = "no-store";
+        Response.Headers.CacheControl = "no-cache, no-store";
         ViewData["ReturnUrl"] = Local(returnUrl);
         ViewData["Error"] = error;
         ViewData["NoAdmin"] = noAdmin;
@@ -88,7 +88,7 @@ public sealed class AccountController(
     public async Task<IActionResult> Setup(CancellationToken ct)
     {
         if (await accounts.ExistsAsync(ct)) return NotFound();
-        Response.Headers.CacheControl = "no-store";
+        Response.Headers.CacheControl = "no-cache, no-store";
         ViewData["TokenConfigured"] = !string.IsNullOrWhiteSpace(site.Value.SetupToken);
         return View("Setup");
     }
@@ -98,7 +98,7 @@ public sealed class AccountController(
         [FromForm] string? confirmation, CancellationToken ct)
     {
         if (await accounts.ExistsAsync(ct)) return NotFound();
-        Response.Headers.CacheControl = "no-store";
+        Response.Headers.CacheControl = "no-cache, no-store";
         ViewData["TokenConfigured"] = !string.IsNullOrWhiteSpace(site.Value.SetupToken);
         ViewData["UserName"] = userName;
         if (!TokenMatches(site.Value.SetupToken, token))
@@ -134,7 +134,7 @@ public sealed class AccountController(
     [Authorize, HttpGet("network/api/account"), HttpGet("network/live/api/account")]
     public async Task<IActionResult> Account(CancellationToken ct)
     {
-        Response.Headers.CacheControl = "no-store";
+        Response.Headers.CacheControl = "no-cache, no-store";
         var admin = await accounts.GetAsync(ct);
         if (admin is null) return NotFound();
         var keys = await db.SiteAdminPasskeys.AsNoTracking().Where(p => p.AdminID == admin.AdminID_PK)
@@ -360,7 +360,7 @@ public sealed class AccountController(
             HttpOnly = true, Secure = Request.IsHttps, SameSite = SameSiteMode.Strict, Path = "/",
             MaxAge = TimeSpan.FromMinutes(5), IsEssential = true,
         });
-        Response.Headers.CacheControl = "no-store";
+        Response.Headers.CacheControl = "no-cache, no-store";
     }
 
     private PasskeyChallenge? TakeCeremony(string purpose)

@@ -110,6 +110,28 @@ public sealed partial class SiteTests : IDisposable
         Assert.Contains("InvalidOperationException: boom", text);
     }
 
+    [Fact]
+    public void The_process_log_writes_a_header_then_one_line_a_minute()
+    {
+        var folder = Path.Combine(_dataDir, "process-test");
+        var t = new DateTime(2026, 12, 15, 12, 0, 0, DateTimeKind.Utc);
+        ProcessStatsLog.Write(folder, t);
+        ProcessStatsLog.Write(folder, t.AddMinutes(1));
+        var lines = File.ReadAllLines(Path.Combine(folder, "process-20261215.csv"));
+        Assert.Equal(ProcessStatsLog.Header, lines[0]);
+        Assert.Equal(3, lines.Length);
+        Assert.Equal(ProcessStatsLog.Header.Split(',').Length, lines[1].Split(',').Length);
+        Assert.StartsWith("2026-12-15 12:01:00,", lines[2]);
+    }
+
+    [Fact]
+    public async Task Pages_with_antiforgery_send_its_cache_header_so_it_does_not_warn()
+    {
+        var response = await Client(Site()).GetAsync("/login");
+        Assert.True(response.Headers.CacheControl!.NoCache);
+        Assert.True(response.Headers.CacheControl.NoStore);
+    }
+
     [Theory]
     [InlineData("/network")]
     [InlineData("/network/")]

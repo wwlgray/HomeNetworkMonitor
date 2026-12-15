@@ -21,7 +21,7 @@ public sealed class SettingsController(SiteSettings settings, HomePushKey homeKe
     [HttpGet("network/api/settings"), HttpGet("network/live/api/settings")]
     public async Task<IActionResult> Get(CancellationToken ct)
     {
-        Response.Headers.CacheControl = "no-store";
+        Response.Headers.CacheControl = "no-cache, no-store";
         var tokens = antiforgery.GetAndStoreTokens(HttpContext);
         var view = await settings.ViewAsync(ct);
         var key = await homeKey.GetAsync(ct);

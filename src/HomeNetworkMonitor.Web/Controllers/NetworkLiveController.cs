@@ -66,7 +66,7 @@ public sealed class NetworkLiveController(HnmDbContext db, SiteSettings settings
     [HttpGet("")]
     public async Task<IActionResult> Index(CancellationToken ct)
     {
-        Response.Headers.CacheControl = "no-store";
+        Response.Headers.CacheControl = "no-cache, no-store";
         ViewData["SiteTitle"] = await settings.GetAsync(SiteSettings.TitleKey, ct);
         return View();
     }
@@ -77,7 +77,7 @@ public sealed class NetworkLiveController(HnmDbContext db, SiteSettings settings
     [HttpGet("state")]
     public async Task<IActionResult> State(CancellationToken ct)
     {
-        Response.Headers.CacheControl = "no-store";
+        Response.Headers.CacheControl = "no-cache, no-store";
         var newest = await db.NetworkSnapshots
             .Include(s => s.Wan)
             .Include(s => s.DeviceRows)
@@ -179,7 +179,7 @@ public sealed class NetworkLiveController(HnmDbContext db, SiteSettings settings
     [HttpGet("stats")]
     public async Task<IActionResult> Stats(string? window, CancellationToken ct)
     {
-        Response.Headers.CacheControl = "no-store";
+        Response.Headers.CacheControl = "no-cache, no-store";
         var key = (window ?? "24h").ToLowerInvariant();
         // An unknown key gets the default day. FirstOrDefault on the tuple array would hand
         // back a zero span (an empty chart), so check the match explicitly.
@@ -249,7 +249,7 @@ public sealed class NetworkLiveController(HnmDbContext db, SiteSettings settings
     [HttpGet("api/stats")]
     public async Task<IActionResult> DashboardStats(string? window, CancellationToken ct)
     {
-        Response.Headers.CacheControl = "no-store";
+        Response.Headers.CacheControl = "no-cache, no-store";
         var key = (window ?? "24h").ToLowerInvariant();
         if (!Windows.Any(w => w.Key == key)) key = "24h";
         var span = Windows.First(w => w.Key == key).Span;
@@ -485,7 +485,7 @@ public sealed class NetworkLiveController(HnmDbContext db, SiteSettings settings
     [HttpGet("api/link")]
     public async Task<IActionResult> Link(string? window, CancellationToken ct, string? viewing = null)
     {
-        Response.Headers.CacheControl = "no-store";
+        Response.Headers.CacheControl = "no-cache, no-store";
         // The tab says it is open: the next push answers carry the flag, and home sends the link
         // every two seconds while it stays up.
         if (viewing == "1") NetworkLinkLive.MarkViewed(DateTimeOffset.UtcNow);
@@ -571,7 +571,7 @@ public sealed class NetworkLiveController(HnmDbContext db, SiteSettings settings
     [HttpGet("api/device")]
     public IActionResult Device(string? key)
     {
-        Response.Headers.CacheControl = "no-store";
+        Response.Headers.CacheControl = "no-cache, no-store";
         if (!HomeNetworkMonitor.Core.DeviceDetailLimits.IsDeviceKey(key)) return BadRequest();
         var now = DateTimeOffset.UtcNow;
         NetworkDeviceLive.MarkViewed(key!, now);
@@ -588,7 +588,7 @@ public sealed class NetworkLiveController(HnmDbContext db, SiteSettings settings
     [HttpGet("api/alerts")]
     public async Task<IActionResult> Alerts(CancellationToken ct, int take = 100)
     {
-        Response.Headers.CacheControl = "no-store";
+        Response.Headers.CacheControl = "no-cache, no-store";
         take = Math.Clamp(take, 1, 500);
         var rows = await db.NetworkAlerts.AsNoTracking()
             .OrderByDescending(a => a.Raised_Date).ThenByDescending(a => a.NetworkAlertID_PK)
@@ -619,7 +619,7 @@ public sealed class NetworkLiveController(HnmDbContext db, SiteSettings settings
     [HttpGet("api/checks")]
     public IActionResult Checks()
     {
-        Response.Headers.CacheControl = "no-store";
+        Response.Headers.CacheControl = "no-cache, no-store";
         if (NetworkHealthLive.Get() is not { } hit) return Json(new { pending = true });
         var node = System.Text.Json.Nodes.JsonNode.Parse(HomeNetworkMonitor.Core.PushPayloadJson.Write(hit.View))!.AsObject();
         node["received_at"] = hit.At.UtcDateTime.ToString("O");
@@ -642,7 +642,7 @@ public sealed class NetworkLiveController(HnmDbContext db, SiteSettings settings
     [HttpGet("api/status")]
     public async Task<IActionResult> Status(CancellationToken ct)
     {
-        Response.Headers.CacheControl = "no-store";
+        Response.Headers.CacheControl = "no-cache, no-store";
         var open = await db.NetworkAlerts.AsNoTracking().Where(a => a.Cleared_Date == null)
             .OrderByDescending(a => a.Raised_Date).Take(50).ToListAsync(ct);
         var lastPush = await db.NetworkPushNonces.MaxAsync(n => (DateTime?)n.Seen_Date, ct);

@@ -56,6 +56,9 @@ var dataDirectory = site.DataDirectoryOrDefault(contentRoot);
 // the only log within reach.
 builder.Logging.AddProvider(new FileLogProvider(Path.Combine(dataDirectory, "logs")));
 builder.Services.AddSingleton(new DataFolderPath(dataDirectory));
+// Once a minute, the site's own memory and start time to logs/process-yyyyMMdd.csv: on a shared host
+// the only way to see a memory limit biting or the pool recycling it.
+builder.Services.AddHostedService<ProcessStatsLog>();
 builder.Services.AddDataProtection()
     .SetApplicationName("HomeNetworkMonitor.Web")
     .PersistKeysToFileSystem(new DirectoryInfo(Path.Combine(dataDirectory, "keys")));

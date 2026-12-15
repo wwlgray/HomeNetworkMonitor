@@ -66,8 +66,16 @@ with any tool that copies tables by name. Copy parents before children (`Network
 
 The site is published **out-of-process** (`AspNetCoreHostingModel` is `OutOfProcess` in the
 project): the ASP.NET Core Module starts it as its own process and proxies requests to it.
-**On shared IIS pools, publish out-of-process.** IIS allows only one in-process app per application
-pool; a second one fails to start with HTTP 500.35, and can disturb the app already there.
+**On shared hosting, an ASP.NET Core app needs an application pool with no other ASP.NET Core app
+in it, or every ASP.NET Core Module app in that pool must use the same hosting model.** IIS allows
+only one in-process app per pool (a second fails with HTTP 500.35), and it will not mix hosting
+models in one pool either: whichever app the module loads first sets the model, and the other gets
+HTTP 500.34 - taking down a site that was working. Out-of-process alone is not enough if the pool
+already runs an in-process app.
+
+Out-of-process, the site runs as its own `dotnet` process, so it does not care whether the pool is
+32-bit or 64-bit or which .NET CLR version the pool names. Every minute it writes its memory use
+and start time to `App_Data\logs\process-yyyyMMdd.csv`, so a pool memory limit or recycling shows.
 
 Behind the module the site still sees the original request: the scheme (`X-Forwarded-Proto`), the
 client's address (`X-Forwarded-For`, which the sign-in and push rate limits count by) and the path.
