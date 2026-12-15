@@ -408,6 +408,20 @@
     form.name.focus();
   }
 
+  // The panels below the map sit in three tabs: Devices, Destinations, Services. The choice is
+  // this browser's (localStorage, guarded: a browser that cannot store just starts on Devices).
+  const PANES = ["devices", "destinations", "services"];
+  function showPane(name) {
+    if (!PANES.includes(name)) name = "devices";
+    $$(".pane-tab").forEach(b => { const on = b.dataset.pane === name; b.classList.toggle("on", on); b.setAttribute("aria-selected", on ? "true" : "false"); });
+    $$("section.grid[data-pane]").forEach(g => { g.hidden = g.dataset.pane !== name; });
+  }
+  $$(".pane-tab").forEach(b => b.addEventListener("click", () => {
+    showPane(b.dataset.pane);
+    try { localStorage.setItem("hnm-pane", b.dataset.pane); } catch { /* not stored */ }
+  }));
+  showPane((() => { try { return localStorage.getItem("hnm-pane"); } catch { return null; } })());
+
   $$(".dev-tab").forEach(b => b.addEventListener("click", () => {
     D.tab = b.dataset.dev; D.editing = null;
     $$(".dev-tab").forEach(x => { x.classList.toggle("on", x === b); x.setAttribute("aria-selected", x === b ? "true" : "false"); });

@@ -90,6 +90,36 @@ public partial class ThemeWiringTests
     }
 
     [Fact]
+    public void The_panels_below_the_map_sit_in_three_tabs_and_the_choice_is_remembered()
+    {
+        // Devices: Top talkers, New & returning. Destinations: Companies, Countries, Top remote
+        // hosts. Services: Services. Devices shows first; the others start hidden.
+        var html = File.ReadAllText(Path.Combine(Wwwroot(), "dashboard.html"));
+        string Pane(string name)
+        {
+            var m = Regex.Match(html, $"<section class=\"grid\" id=\"pane-{name}\"[^>]*>(.*?)</section>", RegexOptions.Singleline);
+            Assert.True(m.Success, $"no pane {name}");
+            return m.Value;
+        }
+        string[] Panels(string pane) => [.. Regex.Matches(pane, "<div class=\"panel\" id=\"(panel-[a-z]+)\"").Select(m => m.Groups[1].Value)];
+
+        Assert.Equal(["panel-devices", "panel-new"], Panels(Pane("devices")));
+        Assert.Equal(["panel-orgs", "panel-countries", "panel-remotes"], Panels(Pane("destinations")));
+        Assert.Equal(["panel-services"], Panels(Pane("services")));
+        Assert.DoesNotContain(" hidden", Pane("devices")[..Pane("devices").IndexOf('>')]);
+        Assert.Contains(" hidden", Pane("destinations")[..Pane("destinations").IndexOf('>')]);
+        foreach (var name in new[] { "devices", "destinations", "services" })
+            Assert.Contains($"id=\"pane-tab-{name}\"", html);
+
+        // A hidden grid must stay hidden: display:grid would override the attribute.
+        Assert.Contains(".grid[hidden]{display:none}", File.ReadAllText(Path.Combine(Wwwroot(), "css", "dashboard.css")));
+        // Remembered per browser, and storage that throws cannot break the page.
+        var js = File.ReadAllText(Path.Combine(Wwwroot(), "js", "dashboard.js"));
+        Assert.Matches(@"try \{ localStorage\.setItem\(""hnm-pane""", js);
+        Assert.Matches(@"try \{ return localStorage\.getItem\(""hnm-pane""\)", js);
+    }
+
+    [Fact]
     public void The_front_end_writes_no_inline_event_handlers()
     {
         // The pages' CSP is script-src 'self': an inline onerror/onclick never runs. A flag with an

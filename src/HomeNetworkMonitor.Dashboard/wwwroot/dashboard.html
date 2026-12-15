@@ -122,8 +122,13 @@
     </div>
   </section>
 
-  <!-- panels grid -->
-  <section class="grid">
+  <!-- the panels below the map, in three tabs; the choice is remembered per browser -->
+  <div class="pane-tabs" role="tablist" aria-label="Panels">
+    <button class="pane-tab on" id="pane-tab-devices" type="button" role="tab" data-pane="devices" aria-selected="true">Devices</button>
+    <button class="pane-tab" id="pane-tab-destinations" type="button" role="tab" data-pane="destinations" aria-selected="false">Destinations</button>
+    <button class="pane-tab" id="pane-tab-services" type="button" role="tab" data-pane="services" aria-selected="false">Services</button>
+  </div>
+  <section class="grid" id="pane-devices" data-pane="devices" role="tabpanel">
     <div class="panel" id="panel-devices">
       <div class="panel-head"><h2>Top talkers</h2><span class="panel-sub" id="devices-sub"></span></div>
       <div class="bars" id="dev-bars"></div>
@@ -132,6 +137,8 @@
       <div class="panel-head"><h2>New &amp; returning</h2><span class="panel-sub">new in 24h · returning 1-7d ago</span></div>
       <div class="bars" id="new-bars"></div>
     </div>
+  </section>
+  <section class="grid" id="pane-destinations" data-pane="destinations" role="tabpanel" hidden>
     <div class="panel" id="panel-orgs">
       <div class="panel-head"><h2>Companies</h2><span class="panel-sub" id="orgs-sub"></span></div>
       <div class="bars" id="org-bars"></div>
@@ -140,13 +147,15 @@
       <div class="panel-head"><h2>Countries</h2><span class="panel-sub" id="countries-sub"></span></div>
       <div class="bars" id="country-bars"></div>
     </div>
-    <div class="panel" id="panel-services">
-      <div class="panel-head"><h2>Services</h2><span class="panel-sub" id="services-sub"></span></div>
-      <div class="bars" id="service-bars"></div>
-    </div>
     <div class="panel" id="panel-remotes">
       <div class="panel-head"><h2>Top remote hosts</h2><span class="panel-sub" id="remotes-sub"></span></div>
       <div class="bars" id="remote-bars"></div>
+    </div>
+  </section>
+  <section class="grid" id="pane-services" data-pane="services" role="tabpanel" hidden>
+    <div class="panel" id="panel-services">
+      <div class="panel-head"><h2>Services</h2><span class="panel-sub" id="services-sub"></span></div>
+      <div class="bars" id="service-bars"></div>
     </div>
   </section>
 </main>

@@ -77,6 +77,13 @@ main{max-width:1240px;margin:0 auto;padding:18px 22px 60px;display:flex;flex-dir
 .panel-head{display:flex;align-items:baseline;justify-content:space-between;gap:10px;margin-bottom:12px}
 .panel-sub{font-size:11px;color:var(--muted);font-family:var(--mono)}
 .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:16px}
+.grid[hidden]{display:none}
+/* ---- the tabs over the panels below the map ---- */
+.pane-tabs{display:flex;gap:4px;margin:0 0 12px;flex-wrap:wrap}
+.pane-tab{background:none;border:1px solid transparent;color:var(--muted);font:inherit;font-size:13px;font-weight:600;
+  padding:8px 14px;border-radius:8px;cursor:pointer;min-height:40px}
+.pane-tab:hover{color:var(--txt)}
+.pane-tab.on{color:var(--txt);border-color:var(--line2);background:var(--panel2)}
 
 /* ---- chart ---- */
 .chart-panel .chart-wrap{position:relative;height:220px}
