@@ -149,11 +149,12 @@ app.Use(async (context, next) =>
     SecurityHeaders.Apply(context.Response.Headers);
     await next();
 });
-// The icons come from copies embedded in the assembly, ahead of the static files, so the host's
-// file permissions cannot turn them into 404s (EmbeddedIcons). Those paths only.
+// The icons and the site's own scripts and styles come from copies embedded in the assembly,
+// ahead of the static files, so the host's file permissions cannot turn them into 404s
+// (EmbeddedAssets). Those paths only.
 app.Use(async (context, next) =>
 {
-    if (!await EmbeddedIcons.TryServeAsync(context)) await next();
+    if (!await EmbeddedAssets.TryServeAsync(context)) await next();
 });
 app.UseStaticFiles();
 app.UseRouting();

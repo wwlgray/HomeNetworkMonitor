@@ -118,7 +118,7 @@ public sealed partial class IconTests : IDisposable
 
         foreach (var href in links)
         {
-            Assert.Contains(href, EmbeddedIcons.Paths);
+            Assert.Contains(href, EmbeddedAssets.Paths);
             var response = await client.GetAsync(href);
             Assert.True(response.StatusCode == HttpStatusCode.OK, $"{href} answered {(int)response.StatusCode}");
             var body = await response.Content.ReadAsByteArrayAsync();
@@ -148,6 +148,64 @@ public sealed partial class IconTests : IDisposable
     }
 
     [Fact]
+    public async Task Every_site_script_and_style_the_pages_link_is_served_from_the_embedded_copy_when_the_wwwroot_files_are_missing()
+    {
+        // The live /demo once lost its two scripts this way: new to that publish, unreadable on the
+        // host, so /js/demo-config.js and /js/demo-page.js answered an empty 404 and the map never started.
+        var emptyRoot = Path.Combine(_dataDir, "empty-wwwroot");
+        Directory.CreateDirectory(emptyRoot);
+        var site = new WebApplicationFactory<Program>().WithWebHostBuilder(b =>
+        {
+            b.UseEnvironment("Testing");
+            b.UseSetting("Site:DataDirectory", _dataDir);
+            b.UseSetting("Site:RequireHttps", "false");
+            b.UseSetting("Site:SetupToken", "tok-123456789");
+            b.UseWebRoot(emptyRoot);
+        });
+        _owned.Add(site);
+        var client = site.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false, HandleCookies = true });
+
+        var pages = new List<string>();
+        foreach (var page in new[] { "/", "/login", "/setup", "/demo" }) pages.Add(await client.GetStringAsync(page));
+        using (var scope = site.Services.CreateScope())
+            await scope.ServiceProvider.GetRequiredService<AdminAccounts>().SetAsync("owner", Password);
+        var login = await client.GetStringAsync("/login");
+        var token = Regex.Match(login, "name=\"__RequestVerificationToken\" type=\"hidden\" value=\"([^\"]+)\"").Groups[1].Value;
+        await client.PostAsync("/login", new FormUrlEncodedContent(new Dictionary<string, string>
+            { ["__RequestVerificationToken"] = token, ["userName"] = "owner", ["password"] = Password }));
+        pages.Add(await client.GetStringAsync("/network"));
+
+        // The site's own files: under /js/ and /css/ (the Dashboard's files come from its library).
+        var links = pages.SelectMany(html => SiteAssetLink().Matches(html).Select(m => m.Groups["href"].Value.Split('?')[0]))
+            .ToHashSet(StringComparer.Ordinal);
+        Assert.Contains("/js/demo-config.js", links);
+        Assert.Contains("/js/demo-page.js", links);
+        Assert.Contains("/css/site.css", links);
+
+        var root = AppContext.BaseDirectory;
+        while (root is not null && !File.Exists(Path.Combine(root, "HomeNetworkMonitor.slnx"))) root = Path.GetDirectoryName(root);
+        foreach (var href in links)
+        {
+            Assert.Contains(href, EmbeddedAssets.Paths);
+            var response = await client.GetAsync(href);
+            Assert.True(response.StatusCode == HttpStatusCode.OK, $"{href} answered {(int)response.StatusCode}");
+            Assert.Equal(href.EndsWith(".js", StringComparison.Ordinal) ? "text/javascript" : "text/css", response.Content.Headers.ContentType?.MediaType);
+            Assert.True(response.Headers.CacheControl?.NoCache, $"{href} should be revalidated on every load");
+            var file = Path.Combine(root!, "src", "HomeNetworkMonitor.Web", "wwwroot", href.TrimStart('/').Replace('/', Path.DirectorySeparatorChar));
+            Assert.Equal(await File.ReadAllBytesAsync(file), await response.Content.ReadAsByteArrayAsync());
+
+            using var again = new HttpRequestMessage(HttpMethod.Get, href);
+            again.Headers.IfNoneMatch.Add(response.Headers.ETag!);
+            Assert.Equal(HttpStatusCode.NotModified, (await client.SendAsync(again)).StatusCode);
+        }
+
+        // Every file in the site's js and css folders is embedded, so a new one is covered too.
+        foreach (var folder in new[] { "js", "css" })
+            foreach (var file in Directory.EnumerateFiles(Path.Combine(root!, "src", "HomeNetworkMonitor.Web", "wwwroot", folder), "*", SearchOption.AllDirectories))
+                Assert.Contains("/" + Path.GetRelativePath(Path.Combine(root!, "src", "HomeNetworkMonitor.Web", "wwwroot"), file).Replace('\\', '/'), EmbeddedAssets.Paths);
+    }
+
+    [Fact]
     public void No_file_the_sites_serve_is_ignored_by_git()
     {
         var root = AppContext.BaseDirectory;
@@ -173,4 +231,7 @@ public sealed partial class IconTests : IDisposable
 
     [GeneratedRegex("<link rel=\"manifest\" href=\"(?<href>[^\"]+)\"")]
     private static partial Regex ManifestLink();
+
+    [GeneratedRegex("(?:src|href)=\"(?<href>/(?:js|css)/[^\"]+)\"")]
+    private static partial Regex SiteAssetLink();
 }
