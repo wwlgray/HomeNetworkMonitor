@@ -100,8 +100,8 @@ public sealed class DemoData : IDisposable
     private CancellationTokenSource? _stop;
     private Task? _loop;
 
-    /// <summary>Where the demo puts "home" on the map: Wakulla County's corner of Florida,
-    /// the same spot the Python demo used (28.3, -81.6). Invented coordinates, no real address.</summary>
+    /// <summary>Where the demo puts "home" on the map: the same spot the Python demo used
+    /// (28.3, -81.6). Invented coordinates, no real address.</summary>
     public static (double Lat, double Lon) Home { get; } = (28.3, -81.6);
 
     /// <summary>The fake WAN public IP the demo shows. An example residential address, never

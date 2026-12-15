@@ -109,4 +109,18 @@ public class NetworkLiveViewTests
         Assert.Contains("script-src 'self'", HomeNetworkMonitor.Web.SecurityHeaders.ContentSecurityPolicy);
         Assert.DoesNotContain("unsafe-inline' https", HomeNetworkMonitor.Web.SecurityHeaders.ContentSecurityPolicy);
     }
+
+    [Fact]
+    public void The_demo_view_has_every_element_the_dashboard_page_has_and_no_settings_tab()
+    {
+        var demo = Site("Views", "Demo", "Index.cshtml");
+        var missing = Ids(Rcl()).Except(Ids(demo)).Order().ToList();
+        Assert.True(missing.Count == 0, "The demo view is missing: " + string.Join(", ", missing));
+        Assert.DoesNotContain("data-tab=\"settings\"", demo);
+        Assert.Contains("Demo data, not a real network", demo);
+        var scripts = Regex.Matches(Rcl(), @"src=""__STATIC__/([^""]+\.js)""").Select(m => m.Groups[1].Value)
+            .Where(a => a is not "_dashboard.js" and not "js/settings.js").ToList();
+        foreach (var script in scripts) Assert.Contains($"/_content/HomeNetworkMonitor.Dashboard/{script}", demo);
+        Assert.DoesNotMatch(@"(?<![\d.])(?:\d{1,3}\.){3}\d{1,3}(?![\d.])", demo);
+    }
 }

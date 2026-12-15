@@ -13,9 +13,21 @@
 <header class="home-top">
   <a class="brand-mark" href="/"><span class="dot"></span>Home Network Monitor</a>
   <nav>
-    <a href="#install">Install</a>
-    <a href="@Repo">GitHub</a>
-    <a href="/network">Sign in</a>
+    @if (User.Identity?.IsAuthenticated == true)
+    {
+        <a href="/network">Dashboard</a>
+        <a href="@Repo" rel="noopener">GitHub</a>
+        <form method="post" action="/logout" class="nav-form">
+          @Html.AntiForgeryToken()
+          <button type="submit">Sign out</button>
+        </form>
+    }
+    else
+    {
+        <a href="/demo">Demo</a>
+        <a href="@Repo" rel="noopener">GitHub</a>
+        <a href="/network">Sign in</a>
+    }
   </nav>
 </header>
 
@@ -28,8 +40,8 @@
       <p>It runs on a Windows PC at home. This site is the optional hosted side: home pushes a signed, address-free picture
          here, so you can check on things from your phone.</p>
       <div class="actions">
-        <a class="btn" href="#install">Install it</a>
-        <a class="btn secondary" href="@Repo">Source on GitHub</a>
+        <a class="btn" href="/demo">Try the live demo</a>
+        <a class="btn secondary" href="#install">Install it</a>
       </div>
     </div>
     <img class="shot" src="/img/dashboard.png" alt="The dashboard: live WAN speeds, traffic chart and a world map of where traffic goes" width="1280" height="800">
@@ -37,12 +49,12 @@
 
   <h2>What it shows</h2>
   <div class="features">
-    <div class="card"><h3>Activity</h3><p>Traffic over the last hour to the last month, a flat map or globe of destinations, top devices, companies, countries and services.</p></div>
-    <div class="card"><h3>Devices</h3><p>Every device seen, online or not, with its live speed, charts and current connections. Addresses stay hidden until you ask.</p></div>
-    <div class="card"><h3>Health</h3><p>Key machines checked every 30 seconds, uptime over a day and a week, each internet connection's state, data use against a cap, and failovers.</p></div>
-    <div class="card"><h3>Link</h3><p>For a point-to-point radio link: signal, noise, capacity and use, both ends, live while you watch.</p></div>
-    <div class="card"><h3>Alerts</h3><p>Internet down, a weak link, a machine down, a new device, unusual upload, a data cap near. Emailed, with no storms.</p></div>
-    <div class="card"><h3>Private by design</h3><p>Home only ever sends; nothing can reach in. Pushes are signed, and no LAN address or MAC appears in the hosted dashboard.</p></div>
+    <a class="card card-link" href="/demo#activity"><h3>Activity</h3><p>Traffic over the last hour to the last month, a flat map or globe of destinations, top devices, companies, countries and services.</p></a>
+    <a class="card card-link" href="/demo#devices"><h3>Devices</h3><p>Every device seen, online or not, with its live speed, charts and current connections. Addresses stay hidden until you ask.</p></a>
+    <a class="card card-link" href="/demo#health"><h3>Health</h3><p>Key machines checked every 30 seconds, uptime over a day and a week, each internet connection's state, data use against a cap, and failovers.</p></a>
+    <a class="card card-link" href="/demo#link"><h3>Link</h3><p>For a point-to-point radio link: signal, noise, capacity and use, both ends, live while you watch.</p></a>
+    <a class="card card-link" href="/demo#alerts"><h3>Alerts</h3><p>Internet down, a weak link, a machine down, a new device, unusual upload, a data cap near. Emailed, with no storms.</p></a>
+    <a class="card card-link" href="/demo"><h3>Private by design</h3><p>Home only ever sends; nothing can reach in. Pushes are signed, and no LAN address or MAC appears in the hosted dashboard.</p></a>
   </div>
 
   <h2>Screenshots</h2>

@@ -1,0 +1,248 @@
+@{
+    Layout = null;
+    // The public demo: the real dashboard markup and scripts, pointed at /demo's endpoints, which
+    // answer from an invented network. No sign-in, no database, no real data.
+    const string Repo = "https://github.com/wwlgray/HomeNetworkMonitor";
+}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Live demo · Home Network Monitor</title>
+@* The site's default theme for browsers that have not picked one; theme-boot.js reads it and
+   sets data-theme before the stylesheets load, so the first paint is already the right colours:
+   Default for dark, Daylight for light, and each browser's own pick wins. *@
+<meta name="hnm-theme" content="default" data-auto-dark="default" data-auto-light="daylight">
+<script src="/_content/HomeNetworkMonitor.Dashboard/js/theme-boot.js"></script>
+<link rel="stylesheet" href="/_content/HomeNetworkMonitor.Dashboard/css/themes.css">
+<link rel="stylesheet" href="/_content/HomeNetworkMonitor.Dashboard/css/dashboard.css">
+<link rel="stylesheet" href="/_content/HomeNetworkMonitor.Dashboard/css/status.css">
+<link rel="stylesheet" href="/css/site.css">
+<link rel="icon" type="image/png" sizes="32x32" href="/_content/HomeNetworkMonitor.Dashboard/icons/hnm-32.png">
+<link rel="apple-touch-icon" href="/_content/HomeNetworkMonitor.Dashboard/icons/hnm-apple-180.png">
+<meta name="description" content="A live demo of Home Network Monitor on invented data: activity map, devices, health, radio link and alerts.">
+</head>
+<body>
+<div id="offline-banner" hidden></div>
+<div class="demo-banner" role="note">Demo data, not a real network. <a href="/">About the project</a> · <a href="@Repo">Source on GitHub</a></div>
+<header class="top">
+  <div class="brand">
+    <span class="brand-dot"></span>
+    <div>
+      <div class="brand-name" id="brand-name">Home Network Monitor</div>
+      <div class="brand-sub" id="brand-sub">live demo</div>
+    </div>
+  </div>
+  <nav class="tabs">
+    <button class="tab on" data-tab="activity">Activity</button>
+    <button class="tab" data-tab="devices">Devices</button>
+    <button class="tab" data-tab="link" id="tab-link" hidden>Link</button>
+    <button class="tab" data-tab="health" id="tab-health">Health</button>
+    <button class="tab" data-tab="alerts" id="tab-alerts">Alerts <span class="dev-n" id="alerts-n"></span></button>
+  </nav>
+  <div class="top-right">
+    <span class="live-dot" id="live-dot" title="live"></span>
+    <div class="theme-wrap">
+      <button class="eye" id="btn-theme" type="button" title="Theme" aria-haspopup="true" aria-expanded="false">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a9 9 0 1 0 0 18c1.1 0 1.6-.9 1.2-1.8-.5-1-.1-2.2 1.1-2.2H17a4 4 0 0 0 4-4c0-5.5-4-10-9-10z"/><circle cx="7.5" cy="11" r="1"/><circle cx="10" cy="7" r="1"/><circle cx="14.5" cy="7" r="1"/></svg>
+      </button>
+      <div class="theme-menu" id="theme-menu" hidden></div>
+    </div>
+    <button class="eye" id="btn-ips" title="Show IPs and MACs (invented, for the demo)" hidden>
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
+    </button>
+    <a class="ghost top-link" href="@Repo" rel="noopener">GitHub</a>
+    <a class="ghost top-link" href="/network">Sign in</a>
+  </div>
+</header>
+
+<main id="view-activity">
+  <!-- live WAN strip -->
+  <section class="wan-strip" id="wan-strip">
+    <div class="wan-card" id="wan-total">
+      <div class="wan-label">Total</div>
+      <div class="wan-vals"><span class="wan-down" id="wan-total-down">—</span><span class="wan-up" id="wan-total-up">—</span></div>
+      <div class="wan-spark"><svg id="wan-spark" viewBox="0 0 200 34" preserveAspectRatio="none"></svg></div>
+    </div>
+    <div class="wan-card" id="wan-1">
+      <div class="wan-head"><span class="led" id="wan-1-led"></span><span id="wan-1-name">WAN 1</span></div>
+      <div class="wan-vals"><span class="wan-down" id="wan-1-down">—</span><span class="wan-up" id="wan-1-up">—</span></div>
+      <div class="wan-meta" id="wan-1-meta"></div>
+    </div>
+    <div class="wan-card" id="wan-2">
+      <div class="wan-head"><span class="led" id="wan-2-led"></span><span id="wan-2-name">WAN 2</span></div>
+      <div class="wan-vals"><span class="wan-down" id="wan-2-down">—</span><span class="wan-up" id="wan-2-up">—</span></div>
+      <div class="wan-meta" id="wan-2-meta"></div>
+    </div>
+    <div class="wan-card wan-mini">
+      <div class="wan-label">Devices online</div>
+      <div class="wan-vals"><span class="wan-online" id="dev-online">—</span></div>
+      <div class="wan-meta" id="dev-online-sub"></div>
+    </div>
+  </section>
+
+  <!-- window + scrubber -->
+  <section class="controls">
+    <div class="windows" id="windows">
+      <button data-w="1h">1 hour</button>
+      <button data-w="6h">6 hours</button>
+      <button class="on" data-w="24h">24 hours</button>
+      <button data-w="7d">7 days</button>
+      <button data-w="30d">30 days</button>
+    </div>
+    <div class="scrub-row">
+      <input type="range" id="scrub" min="0" max="100" value="100" step="0.1" aria-label="Timeline scrubber">
+      <span class="scrub-time" id="scrub-time">now</span>
+    </div>
+  </section>
+
+  <!-- KPI row -->
+  <section class="kpis" id="kpis">
+    <div class="kpi"><div class="kpi-label">Download</div><div class="kpi-val cyan" id="kpi-down">—</div><div class="kpi-sub" id="kpi-down-sub"></div></div>
+    <div class="kpi"><div class="kpi-label">Upload</div><div class="kpi-val magenta" id="kpi-up">—</div><div class="kpi-sub" id="kpi-up-sub"></div></div>
+    <div class="kpi"><div class="kpi-label">Flows</div><div class="kpi-val" id="kpi-flows">—</div><div class="kpi-sub" id="kpi-flows-sub"></div></div>
+    <div class="kpi"><div class="kpi-label">Devices</div><div class="kpi-val" id="kpi-devices">—</div><div class="kpi-sub" id="kpi-devices-sub"></div></div>
+    <div class="kpi"><div class="kpi-label">Remote hosts</div><div class="kpi-val" id="kpi-remotes">—</div><div class="kpi-sub" id="kpi-remotes-sub"></div></div>
+  </section>
+
+  <!-- timeline chart -->
+  <section class="chart-panel">
+    <div class="panel-head">
+      <h2>Traffic</h2>
+      <div class="legend-inline"><span class="lg dn"></span>download <span class="lg up"></span>upload</div>
+    </div>
+    <div class="chart-wrap"><svg id="chart" preserveAspectRatio="none"></svg>
+      <div class="chart-tip" id="chart-tip" hidden></div>
+    </div>
+  </section>
+
+  <!-- activity map -->
+  <section class="map-panel">
+    <div class="panel-head">
+      <h2>Activity map</h2>
+      <div class="map-ctl">
+        <button id="map-flat" class="on" title="Flat map">Flat</button>
+        <button id="map-globe" title="Globe">Globe</button>
+        <button id="map-in" title="Zoom in">+</button>
+        <button id="map-out" title="Zoom out">−</button>
+        <button id="map-reset" title="Reset view">⟲</button>
+      </div>
+    </div>
+    <div class="map-wrap" id="map-wrap">
+      <svg id="worldmap"></svg>
+      <div class="map-hint" id="map-hint">scroll to zoom · drag to pan · click a dot to fly there</div>
+      <div class="map-tooltip" id="map-tip" hidden></div>
+    </div>
+  </section>
+
+  <!-- the panels below the map, in three tabs; the choice is remembered per browser -->
+  <div class="pane-tabs" role="tablist" aria-label="Panels">
+    <button class="pane-tab on" id="pane-tab-devices" type="button" role="tab" data-pane="devices" aria-selected="true">Devices</button>
+    <button class="pane-tab" id="pane-tab-destinations" type="button" role="tab" data-pane="destinations" aria-selected="false">Destinations</button>
+    <button class="pane-tab" id="pane-tab-services" type="button" role="tab" data-pane="services" aria-selected="false">Services</button>
+  </div>
+  <section class="grid" id="pane-devices" data-pane="devices" role="tabpanel">
+    <div class="panel" id="panel-devices">
+      <div class="panel-head"><h2>Top talkers</h2><span class="panel-sub" id="devices-sub"></span></div>
+      <div class="bars" id="dev-bars"></div>
+    </div>
+    <div class="panel" id="panel-new">
+      <div class="panel-head"><h2>New &amp; returning</h2><span class="panel-sub">new in 24h · returning 1-7d ago</span></div>
+      <div class="bars" id="new-bars"></div>
+    </div>
+  </section>
+  <section class="grid" id="pane-destinations" data-pane="destinations" role="tabpanel" hidden>
+    <div class="panel" id="panel-orgs">
+      <div class="panel-head"><h2>Companies</h2><span class="panel-sub" id="orgs-sub"></span></div>
+      <div class="bars" id="org-bars"></div>
+    </div>
+    <div class="panel" id="panel-countries">
+      <div class="panel-head"><h2>Countries</h2><span class="panel-sub" id="countries-sub"></span></div>
+      <div class="bars" id="country-bars"></div>
+    </div>
+    <div class="panel" id="panel-remotes">
+      <div class="panel-head"><h2>Top remote hosts</h2><span class="panel-sub" id="remotes-sub"></span></div>
+      <div class="bars" id="remote-bars"></div>
+    </div>
+  </section>
+  <section class="grid" id="pane-services" data-pane="services" role="tabpanel" hidden>
+    <div class="panel" id="panel-services">
+      <div class="panel-head"><h2>Services</h2><span class="panel-sub" id="services-sub"></span></div>
+      <div class="bars" id="service-bars"></div>
+    </div>
+  </section>
+</main>
+
+<!-- devices tab -->
+<main id="view-devices" hidden>
+  <section class="panel" id="panel-inventory">
+    <div class="panel-head">
+      <div class="dev-tabs" role="tablist" aria-label="Devices">
+        <button class="dev-tab on" type="button" role="tab" data-dev="online" aria-selected="true">Online <span class="dev-n" id="dev-n-online">0</span></button>
+        <button class="dev-tab" type="button" role="tab" data-dev="offline" aria-selected="false">Offline <span class="dev-n" id="dev-n-offline">0</span></button>
+      </div>
+      <span class="panel-sub" id="inv-sub"></span>
+    </div>
+    <div class="dev-tools">
+      <input id="dev-search" type="search" placeholder="Search name or vendor" aria-label="Search name or vendor" autocomplete="off">
+      <select id="dev-tag" aria-label="Filter by tag" hidden><option value="">All tags</option></select>
+    </div>
+    <div class="tbl-wrap"><table class="tbl" id="inv-table">
+      <thead><tr><th>Device</th><th>Tags</th><th id="inv-col-now">Traffic now</th><th>First seen</th><th class="dev-edit-col"></th></tr></thead>
+      <tbody></tbody>
+    </table></div>
+    <p class="ip-note dev-eye-note">Click a device for its speed, charts and connections. Addresses stay behind the eye button.</p>
+  </section>
+</main>
+
+<!-- link tab: the two radios. Shown only when the host has radios configured. -->
+<main id="view-link" hidden>
+  <div class="controls">
+    <div class="windows" id="link-windows">
+      <button data-w="live">Live</button><button data-w="1h">1 hour</button><button data-w="24h" class="on">24 hours</button><button data-w="7d">7 days</button><button data-w="30d">30 days</button>
+    </div>
+  </div>
+  <div id="link-radios"></div>
+</main>
+
+<!-- health tab: key machines, the WANs and their failover timeline, Tailscale - from home's push -->
+<main id="view-health" hidden>
+  <div id="health-body"></div>
+</main>
+
+<!-- alerts tab: open alerts, home's rules (off, snooze - sent home), the history with what was mailed -->
+<main id="view-alerts" hidden>
+  <div id="alerts-body"></div>
+</main>
+
+<!-- settings: not in the demo (there is no tab for it); the element stays for the shared script -->
+<main id="view-settings" hidden>
+  <div id="settings-body"><section class="panel"><div class="empty">Settings are not part of the demo.</div></section></div>
+</main>
+
+<!-- IP/MAC panel (admin only, behind the eye button) -->
+<div class="ip-panel" id="ip-panel" hidden>
+  <div class="ip-head">
+    <h2>IPs &amp; MACs</h2>
+    <button class="ghost" id="ip-close" title="Close">✕</button>
+  </div>
+  <div class="ip-note">Invented addresses from the documentation ranges. On a real dashboard: admin only, fetched on request.</div>
+  <div class="ip-list" id="ip-list"></div>
+</div>
+
+@* The config comes first: map.js and dashboard.js read window.HNM when they load. *@
+<script src="/js/demo-config.js"></script>
+<script src="/_content/HomeNetworkMonitor.Dashboard/vendor/d3.min.js"></script>
+<script src="/_content/HomeNetworkMonitor.Dashboard/vendor/topojson-client.min.js"></script>
+<script src="/_content/HomeNetworkMonitor.Dashboard/map.js"></script>
+<script src="/_content/HomeNetworkMonitor.Dashboard/js/dashboard.js"></script>
+<script src="/_content/HomeNetworkMonitor.Dashboard/js/theme.js"></script>
+<script src="/_content/HomeNetworkMonitor.Dashboard/js/link.js"></script>
+<script src="/_content/HomeNetworkMonitor.Dashboard/js/device.js"></script>
+<script src="/_content/HomeNetworkMonitor.Dashboard/js/health.js"></script>
+<script src="/_content/HomeNetworkMonitor.Dashboard/js/alerts.js"></script>
+<script src="/_content/HomeNetworkMonitor.Dashboard/js/status.js"></script>
+<script src="/js/demo-page.js"></script>
+</body>
+</html>

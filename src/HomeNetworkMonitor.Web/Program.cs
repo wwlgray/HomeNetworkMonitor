@@ -40,6 +40,8 @@ builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddScoped<SiteSettings>();
 builder.Services.AddScoped<AdminAccounts>();
 builder.Services.AddScoped<HomePushKey>();
+// The public demo's invented network: made up from the clock, never the database.
+builder.Services.AddSingleton<DemoNetwork>();
 builder.Services.AddSingleton<PasskeyChallenges>();
 builder.Services.AddScoped<IEmailSender, SmtpEmailSender>();
 // The prune, after the retention in Settings; and the alerts: "home has gone quiet" and the
@@ -94,12 +96,10 @@ builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationSc
             return Task.CompletedTask;
         };
     });
-builder.Services.AddAuthorization(options =>
-{
-    // Everything needs the admin unless it says otherwise ([AllowAnonymous]: the homepage, the
-    // sign-in and setup pages, the push endpoint, the health probe).
-    options.FallbackPolicy = new AuthorizationPolicyBuilder().RequireAuthenticatedUser().Build();
-});
+// No fallback policy: the dashboard's controllers say [Authorize] themselves, so a plain visitor is
+// only ever sent to sign in when they asked for the dashboard. A path that does not exist is a 404,
+// not a sign-in page. (SiteTests holds every real data endpoint to 401 when signed out.)
+builder.Services.AddAuthorization();
 // The dashboard sends its token in a header on JSON and fetch requests; forms keep the field.
 builder.Services.AddAntiforgery(options => options.HeaderName = SettingsController.CsrfHeader);
 
@@ -119,6 +119,9 @@ builder.Services.AddRateLimiter(options =>
     options.AddPolicy(NetworkPushController.RateLimitPolicy, c => PerAddress(c, 90, TimeSpan.FromMinutes(1)));
     // The eye button: one IP or MAC per click. A handful a minute is the admin; more is a scraper.
     options.AddPolicy(NetworkLiveController.RevealRateLimitPolicy, c => PerAddress(c, 10, TimeSpan.FromMinutes(1)));
+    // The public demo: its page polls stats every 5 s, the link every 2 s while that tab is open
+    // and a device every 5 s while its panel is - about 60 a minute. Four times that, per address.
+    options.AddPolicy(DemoController.RateLimitPolicy, c => PerAddress(c, 240, TimeSpan.FromMinutes(1)));
 });
 
 var app = builder.Build();

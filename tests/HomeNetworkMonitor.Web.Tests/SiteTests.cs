@@ -86,6 +86,43 @@ public sealed partial class SiteTests : IDisposable
     }
 
     [Fact]
+    public async Task The_homepage_header_offers_the_demo_signed_out_and_the_dashboard_signed_in()
+    {
+        var site = Site();
+        await CreateAdminAsync(site);
+        var client = Client(site);
+        static string Nav(string html) => Regex.Match(html, "<nav>(.*?)</nav>", RegexOptions.Singleline).Groups[1].Value;
+
+        var anonymous = Nav(await client.GetStringAsync("/"));
+        Assert.Contains("href=\"/demo\">Demo</a>", anonymous);
+        Assert.Contains(">GitHub</a>", anonymous);
+        Assert.Contains("href=\"/network\">Sign in</a>", anonymous);
+        Assert.DoesNotContain("Sign out", anonymous);
+
+        await SignInAsync(client);
+        var home = await client.GetAsync("/");
+        Assert.Equal(HttpStatusCode.OK, home.StatusCode); // the homepage stays the landing page
+        Assert.True(home.Headers.CacheControl!.NoStore);
+        var signedIn = Nav(await home.Content.ReadAsStringAsync());
+        Assert.Contains("href=\"/network\">Dashboard</a>", signedIn);
+        Assert.Contains(">GitHub</a>", signedIn);
+        Assert.Contains("Sign out", signedIn);
+        Assert.DoesNotContain(">Sign in<", signedIn);
+
+        var dashboard = await client.GetStringAsync("/network");
+        Assert.Contains("class=\"ghost top-link\" href=\"https://github.com/wwlgray/HomeNetworkMonitor\"", dashboard);
+    }
+
+    [Fact]
+    public async Task The_homepage_offers_the_live_demo_and_each_card_opens_its_tab()
+    {
+        var html = await Client(Site()).GetStringAsync("/");
+        Assert.Contains("href=\"/demo\">Try the live demo</a>", html);
+        foreach (var tab in new[] { "activity", "devices", "health", "link", "alerts" })
+            Assert.Contains($"href=\"/demo#{tab}\"", html);
+    }
+
+    [Fact]
     public async Task The_health_probe_says_the_database_and_the_data_folder_are_usable()
     {
         var json = await Client(Site()).GetFromJsonAsync<JsonElement>("/healthz");
@@ -149,7 +186,6 @@ public sealed partial class SiteTests : IDisposable
     [InlineData("/network")]
     [InlineData("/network/")]
     [InlineData("/network/live")]
-    [InlineData("/settings")]
     public async Task A_page_sends_an_anonymous_visitor_to_the_sign_in(string path)
     {
         var response = await Client(Site()).GetAsync(path);
@@ -403,6 +439,7 @@ public sealed partial class SiteTests : IDisposable
         var token = FormToken().Match(html).Groups[1].Value;
         var response = await client.PostAsync("/logout", new FormUrlEncodedContent(new Dictionary<string, string> { ["__RequestVerificationToken"] = token }));
         Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
+        Assert.Equal("/", response.Headers.Location!.OriginalString); // back to the homepage, not the sign-in form
         Assert.Equal(HttpStatusCode.Unauthorized, (await client.GetAsync("/network/state")).StatusCode);
     }
 

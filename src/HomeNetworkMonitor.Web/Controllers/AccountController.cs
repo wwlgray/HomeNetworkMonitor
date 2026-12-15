@@ -64,7 +64,8 @@ public sealed class AccountController(
     public async Task<IActionResult> Logout()
     {
         await HttpContext.SignOutAsync(CookieAuthenticationDefaults.AuthenticationScheme);
-        return Redirect("/login");
+        // Back to the public homepage, not the sign-in form.
+        return Redirect("/");
     }
 
     private ViewResult LoginView(string? returnUrl, string? error, bool noAdmin)

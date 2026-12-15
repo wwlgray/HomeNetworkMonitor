@@ -14,7 +14,9 @@ public sealed class HomeController(HnmDbContext db, DataFolderPath dataFolder) :
     [HttpGet("/")]
     public IActionResult Index()
     {
-        Response.Headers.CacheControl = "public, max-age=300";
+        // The header differs for a signed-in visitor (Dashboard, Sign out with its antiforgery token),
+        // so the page is never stored and served to someone else.
+        Response.Headers.CacheControl = "no-cache, no-store";
         return View();
     }
 

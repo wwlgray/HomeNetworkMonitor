@@ -11,7 +11,7 @@
   const API = HNM.api || "";
   const STATIC = HNM.static || "";
   // Where "home" sits on the map. The host may say (window.HNM.home); otherwise the demo
-  // coordinates - Wakulla County's corner of Florida, invented, no real address.
+  // coordinates - invented, no real address.
   const HOME = HNM.home || { lat: 28.3, lon: -81.6 };
   const $ = (s, r = document) => r.querySelector(s);
   const $$ = (s, r = document) => [...r.querySelectorAll(s)];
