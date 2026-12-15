@@ -1,7 +1,138 @@
-// The hosted Home Network Monitor site. For now this holds only the database scripts and the
-// script runner; the site's pages, push endpoint and login are added next.
+using System.Threading.RateLimiting;
+using HomeNetworkMonitor.Web;
+using HomeNetworkMonitor.Web.Controllers;
+using HomeNetworkMonitor.Web.Data;
+using HomeNetworkMonitor.Web.Services;
+using Microsoft.AspNetCore.Authentication.Cookies;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.DataProtection;
+using Microsoft.EntityFrameworkCore;
+
+// The hosted Home Network Monitor site. Home pushes signed snapshots to /network/push; the admin
+// signs in and sees the dashboard at /network from anywhere. The root (/) is the public project
+// homepage. SQLite by default, SQL Server by configuration.
 
 var builder = WebApplication.CreateBuilder(args);
+
+var site = builder.Configuration.GetSection(SiteOptions.SectionName).Get<SiteOptions>() ?? new SiteOptions();
+var contentRoot = builder.Environment.ContentRootPath;
+var connectionString = SiteDatabase.ConnectionString(builder.Configuration, site, contentRoot);
+
+// ------------------------------------------------------------------ command line
+// Answered before the web host starts, so they never open a port.
+switch (args.FirstOrDefault())
+{
+    case "set-admin":
+        return await SiteCommands.SetAdminAsync(site.Provider, connectionString, contentRoot, args[1..]);
+    case "db-init":
+        return await SiteCommands.DbInitAsync(site.Provider, connectionString, contentRoot, args[1..]);
+}
+
+builder.Services.Configure<SiteOptions>(builder.Configuration.GetSection(SiteOptions.SectionName));
+builder.Services.Configure<EmailOptions>(builder.Configuration.GetSection(EmailOptions.SectionName));
+builder.Services.AddDbContext<HnmDbContext>(options => SiteDatabase.Configure(options, site.Provider, connectionString));
+builder.Services.AddControllersWithViews();
+builder.Services.AddMemoryCache();
+builder.Services.AddSingleton(TimeProvider.System);
+builder.Services.AddScoped<SiteSettings>();
+builder.Services.AddScoped<AdminAccounts>();
+builder.Services.AddSingleton<PasskeyChallenges>();
+builder.Services.AddScoped<IEmailSender, SmtpEmailSender>();
+// The prune, after the retention in Settings; and the alerts: "home has gone quiet" and the
+// alerts home pushes, mailed to the address in Settings.
+builder.Services.AddScoped<NetworkRetention>();
+builder.Services.AddHostedService<NetworkRetentionService>();
+builder.Services.AddScoped<NetworkAlerts>();
+builder.Services.AddHostedService<NetworkAlertService>();
+
+// Sign-in keys on disk next to the data, so a restart or an app-pool recycle does not sign the
+// admin out. The folder survives deploys (publishing does not delete files it did not send).
+var dataDirectory = site.DataDirectoryOrDefault(contentRoot);
+builder.Services.AddDataProtection()
+    .SetApplicationName("HomeNetworkMonitor.Web")
+    .PersistKeysToFileSystem(new DirectoryInfo(Path.Combine(dataDirectory, "keys")));
+
+var requireHttps = site.RequireHttps && !builder.Environment.IsDevelopment();
+builder.Services.AddHsts(options => { options.MaxAge = TimeSpan.FromDays(365); options.IncludeSubDomains = true; });
+
+builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationScheme)
+    .AddCookie(options =>
+    {
+        options.Cookie.Name = "hnm.site";
+        options.Cookie.HttpOnly = true;
+        options.Cookie.SameSite = SameSiteMode.Lax;
+        options.Cookie.SecurePolicy = requireHttps ? CookieSecurePolicy.Always : CookieSecurePolicy.SameAsRequest;
+        options.LoginPath = "/login";
+        options.LogoutPath = "/logout";
+        options.ExpireTimeSpan = TimeSpan.FromDays(14);
+        options.SlidingExpiration = true;
+        // A password change, a passkey change or set-admin signs out every other session.
+        options.Events.OnValidatePrincipal = AccountController.ValidatePrincipalAsync;
+        options.Events.OnRedirectToLogin = context =>
+        {
+            // The dashboard's own endpoints are called from its scripts: they need a 401 to know
+            // the session ended, not an HTML sign-in page. The page itself (/network, /network/live)
+            // is a top-level navigation and keeps the redirect.
+            if (NetworkLiveController.IsLiveApiPath(context.Request.Path) || NetworkPushController.IsPushPath(context.Request.Path))
+                context.Response.StatusCode = StatusCodes.Status401Unauthorized;
+            else
+                context.Response.Redirect(context.RedirectUri);
+            return Task.CompletedTask;
+        };
+    });
+builder.Services.AddAuthorization(options =>
+{
+    // Everything needs the admin unless it says otherwise ([AllowAnonymous]: the homepage, the
+    // sign-in and setup pages, the push endpoint, the health probe).
+    options.FallbackPolicy = new AuthorizationPolicyBuilder().RequireAuthenticatedUser().Build();
+});
+// The dashboard sends its token in a header on JSON and fetch requests; forms keep the field.
+builder.Services.AddAntiforgery(options => options.HeaderName = SettingsController.CsrfHeader);
+
+builder.Services.AddRateLimiter(options =>
+{
+    options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+    static RateLimitPartition<string> PerAddress(HttpContext context, int permits, TimeSpan window) =>
+        RateLimitPartition.GetFixedWindowLimiter(context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+            _ => new FixedWindowRateLimiterOptions { PermitLimit = permits, Window = window, QueueLimit = 0 });
+    // Password sign-ins and setup: more typos than anyone makes, far fewer than a guess needs.
+    // The account also locks after five wrong passwords in a row (AdminAccounts).
+    options.AddPolicy(AccountController.LoginRateLimitPolicy, c => PerAddress(c, 20, TimeSpan.FromMinutes(5)));
+    options.AddPolicy(AccountController.PasskeyRateLimitPolicy, c => PerAddress(c, 20, TimeSpan.FromMinutes(1)));
+    // Home's push: a snapshot every 30 seconds plus rollups, addresses, events and history
+    // answers, the link every two seconds while the Link tab is open and a device's detail every
+    // five while its panel is. 90 a minute covers all of that with a backfill running.
+    options.AddPolicy(NetworkPushController.RateLimitPolicy, c => PerAddress(c, 90, TimeSpan.FromMinutes(1)));
+    // The eye button: one IP or MAC per click. A handful a minute is the admin; more is a scraper.
+    options.AddPolicy(NetworkLiveController.RevealRateLimitPolicy, c => PerAddress(c, 10, TimeSpan.FromMinutes(1)));
+});
+
 var app = builder.Build();
-app.MapGet("/", () => "Home Network Monitor");
+
+await SiteDatabase.PrepareAsync(app.Services, site.Provider, contentRoot, app.Logger);
+
+if (!app.Environment.IsDevelopment()) app.UseExceptionHandler("/error");
+if (requireHttps)
+{
+    app.UseHsts();
+    app.UseHttpsRedirection();
+}
+app.Use(async (context, next) =>
+{
+    SecurityHeaders.Apply(context.Response.Headers);
+    await next();
+});
+app.UseStaticFiles();
+app.UseRouting();
+app.UseRateLimiter();
+app.UseAuthentication();
+app.UseAuthorization();
+app.MapGet("/error", () => Results.Problem("Something went wrong.")).AllowAnonymous();
+// Old links and bookmarks: the settings page is a tab now.
+app.MapGet("/settings", () => Results.Redirect("/network#settings"));
+app.MapControllers();
 app.Run();
+return 0;
+
+/// <summary>For the test host.</summary>
+public partial class Program;

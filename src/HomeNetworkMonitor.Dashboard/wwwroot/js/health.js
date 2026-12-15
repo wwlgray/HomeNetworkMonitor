@@ -29,9 +29,9 @@
     } catch { /* next tick */ }
   }
 
-  // Where the Health settings are: a link at home (the service's settings page), words on the
-  // website (home's settings are edited at home).
-  const SETTINGS = HNM.edit ? `<a href="/settings#group-health">Settings → Health → Key machines</a>` : "home's Settings → Health → Key machines";
+  // Where the Health settings are: a link to the Settings tab at home, words on the website
+  // (home's settings are edited at home; the site's Settings tab has the site's own).
+  const SETTINGS = HNM.edit ? `<a href="#settings-health">Settings → Health → Key machines</a>` : "home's Settings → Health → Key machines";
 
   function machines(d) {
     if (!d.machines.length)
@@ -99,7 +99,7 @@
     if (data.missing || !data.t) { box.innerHTML = `<section class="panel"><div class="empty">No health report from home yet.</div></section>`; return; }
     const section = (title, sub, body) => `<section class="panel"><div class="panel-head"><h2>${title}</h2><span class="panel-sub">${sub}</span></div>${body}</section>`;
     box.innerHTML =
-      section("Key machines", HNM.edit ? `checked every 30 s · <a href="/settings#group-health">Edit in Settings</a>` : "checked every 30 s", machines(data)) +
+      section("Key machines", HNM.edit ? `checked every 30 s · <a href="#settings-health">Edit in Settings</a>` : "checked every 30 s", machines(data)) +
       section("Internet", [data.usage_source === "rates" ? "data use from rates (demo)" : "",
         data.wans.length && data.wans.every(w => w.latency_ms == null) ? "latency and loss not read from the router yet" : ""].filter(Boolean).join(" · "), wans(data)) +
       section("Failover timeline", "last 7 days", timeline(data)) +

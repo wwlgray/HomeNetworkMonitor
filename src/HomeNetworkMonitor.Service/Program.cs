@@ -389,51 +389,59 @@ app.MapPost("/logout", async (HttpContext context) =>
 }).RequireAuthorization();
 
 // ------------------------------------------------------------------ settings (login required)
-app.MapGet("/settings", (Store store, HttpContext context, IAntiforgery antiforgery) =>
+// Settings is a tab on the dashboard (js/settings.js). The old page's address still works: it
+// opens the tab, at the group the link named when there is one.
+app.MapGet("/settings", () => Results.LocalRedirect("/#settings")).RequireAuthorization();
+
+app.MapGet("/api/settings", (Store store, HttpContext context, IAntiforgery antiforgery) =>
 {
     context.Response.Headers.CacheControl = "no-store";
+    // The token the tab saves with, in the header the antiforgery check reads.
     var tokens = antiforgery.GetAndStoreTokens(context);
-    var title = SettingsStore.View(store).FirstOrDefault(s => s.Key == SettingsStore.TitleKey)?.Value ?? "Home Network Monitor";
-    return Results.Content(SettingsPage(store, title, tokens.FormFieldName, tokens.RequestToken ?? ""), "text/html; charset=utf-8");
+    return Results.Json(new
+    {
+        csrf = new { header = tokens.HeaderName, token = tokens.RequestToken },
+        items = SettingsStore.View(store).Select(s => new
+        {
+            key = s.Key, label = s.Label, kind = s.Kind.ToString().ToLowerInvariant(),
+            group = s.Group, help = s.Help, depends_on = s.DependsOn,
+            choices = SettingsStore.Find(s.Key)?.Choices,
+            // A secret carries `set`, never `value`. That is the contract the tests hold.
+            value = s.Value, set = s.Set, from_default = s.FromDefault,
+        }),
+    });
 }).RequireAuthorization();
 
-app.MapPost("/settings", async (HttpContext context, Store store) =>
+// The tab's Save: only the values that changed, as JSON. Every value goes through the same checks
+// the settings page had (SettingsStore.Apply); if any is refused, the messages come back and the
+// rest are still saved - one bad field does not throw away the others. The antiforgery token rides
+// in the header the GET handed out.
+app.MapPost("/api/settings", async (HttpContext context, Store store, IAntiforgery antiforgery) =>
 {
-    // Read the form here rather than as [FromForm] parameters: an unchecked checkbox simply does
-    // not arrive, and a missing key means "leave it alone", not "clear it".
-    var form = await context.Request.ReadFormAsync();
+    try { await antiforgery.ValidateRequestAsync(context); }
+    catch (AntiforgeryValidationException) { return Results.BadRequest(new { ok = false, problems = new[] { "The page is out of date: reload it and save again." } }); }
+    if (context.Request.ContentLength is > 65536) return Results.StatusCode(StatusCodes.Status413PayloadTooLarge);
+    SettingsSave? save;
+    try { save = await context.Request.ReadFromJsonAsync<SettingsSave>(new JsonSerializerOptions(JsonSerializerDefaults.Web)); }
+    catch (JsonException) { return Results.BadRequest(new { ok = false, problems = new[] { "That was not a settings save." } }); }
+    if (save?.Values is not { Count: > 0 } values) return Results.BadRequest(new { ok = false, problems = new[] { "Nothing to save." } });
+
     var problems = new List<string>();
-    foreach (var definition in SettingsStore.Definitions)
+    foreach (var (key, raw) in values)
     {
-        if (!form.TryGetValue(definition.Key, out var raw)) continue;
-        try
-        {
-            SettingsStore.Apply(store, definition, raw);
-        }
-        catch (SettingException ex)
-        {
-            problems.Add(ex.Message);
-        }
+        var definition = SettingsStore.Find(key);
+        if (definition is null) { problems.Add($"Unknown setting '{key}'."); continue; }
+        try { SettingsStore.Apply(store, definition, raw ?? ""); }
+        catch (SettingException ex) { problems.Add(ex.Message); }
     }
     // Router settings can change the backend the poller talks to: rebuild it here so the next
     // poll already uses the new address, credentials or certificate setting. The website push
-    // reads its own settings here too, so saving the site URL needs no restart.
-    if (problems.Count == 0) { ApplyRouterSettings(); publisher.ApplySettings(); radioPoller.ApplySettings(); }
-    return problems.Count == 0
-        ? Results.LocalRedirect("/settings?saved=1")
-        : Results.LocalRedirect("/settings?error=" + Uri.EscapeDataString(string.Join(" ", problems)));
+    // and the radios read their own settings here too, so a save needs no restart.
+    ApplyRouterSettings(); publisher.ApplySettings(); radioPoller.ApplySettings();
+    ApplyIngestSettings(flowSlot, store.GetSetting(SettingsStore.FlowListenKey) == "1", BuildFlowListener, "flow");
+    ApplyIngestSettings(syslogSlot, store.GetSetting(SettingsStore.SyslogListenKey) == "1", BuildSyslogListener, "syslog");
+    return problems.Count == 0 ? Results.Json(new { ok = true }) : Results.BadRequest(new { ok = false, problems });
 }).RequireAuthorization();
-
-app.MapGet("/api/settings", (Store store) => Results.Json(new
-{
-    items = SettingsStore.View(store).Select(s => new
-    {
-        key = s.Key, label = s.Label, kind = s.Kind.ToString().ToLowerInvariant(),
-        group = s.Group, help = s.Help, depends_on = s.DependsOn,
-        // A secret carries `set`, never `value`. That is the contract the tests hold.
-        value = s.Value, set = s.Set, from_default = s.FromDefault,
-    }),
-})).RequireAuthorization();
 
 app.MapGet("/api/health", (Store store, SitePublisher publisher, FakeRouterPoller poller, RadioPoller radios) =>
 {
@@ -725,82 +733,6 @@ static IResult LoginPage(HttpContext context, IAntiforgery antiforgery, Store st
     return Results.Content(html, "text/html; charset=utf-8");
 }
 
-static string SettingsPage(Store store, string title, string fieldName, string requestToken)
-{
-    var safeTitle = WebUtility.HtmlEncode(title);
-    // Grouped, in the order the groups first appear, each with an anchor the dashboard links to
-    // (/settings#group-health from the Health tab).
-    var rows = string.Concat(SettingsStore.View(store).GroupBy(s => s.Group).Select(g =>
-        $"<h2 class=\"group\" id=\"group-{WebUtility.HtmlEncode(g.Key.ToLowerInvariant().Replace(' ', '-'))}\">{WebUtility.HtmlEncode(g.Key)}</h2>" +
-        string.Concat(g.Select(Row))));
-
-    static string Row(SettingView s)
-    {
-        var key = WebUtility.HtmlEncode(s.Key);
-        var label = WebUtility.HtmlEncode(s.Label);
-        var help = WebUtility.HtmlEncode(s.Help);
-        var depends = WebUtility.HtmlEncode(s.DependsOn ?? "");
-        var field = s.Kind switch
-        {
-            SettingKind.Secret =>
-                $"<input type=\"password\" name=\"{key}\" autocomplete=\"new-password\" " +
-                $"placeholder=\"{(s.Set ? "already set - leave blank to keep it" : "not set")}\">",
-            SettingKind.Bool =>
-                $"<input type=\"checkbox\" name=\"{key}\" value=\"1\" " +
-                $"{(s.Value == "1" ? "checked" : "")}>",
-            SettingKind.Choice =>
-                "<select name=\"" + key + "\">" +
-                string.Concat((SettingsStore.Find(s.Key)?.Choices ?? []).Select(c =>
-                    $"<option value=\"{WebUtility.HtmlEncode(c)}\"{(c == s.Value ? " selected" : "")}>{WebUtility.HtmlEncode(c)}</option>")) +
-                "</select>",
-            SettingKind.Lines =>
-                $"<textarea name=\"{key}\" rows=\"5\" spellcheck=\"false\">{WebUtility.HtmlEncode(s.Value ?? "")}</textarea>",
-            _ => $"<input type=\"text\" name=\"{key}\" value=\"{WebUtility.HtmlEncode(s.Value ?? "")}\">",
-        };
-        return $"<div class=\"row\" data-depends=\"{depends}\">" +
-               $"<label for=\"f-{key}\">{label}</label>{field}" +
-               $"<div class=\"help\">{help}</div></div>";
-    }
-
-    var html = $$"""
-        <!DOCTYPE html>
-        <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-        <title>Settings · {{safeTitle}}</title>
-        <link rel="stylesheet" href="{{DashboardConfig.StaticPrefix}}/css/status.css">
-        <script src="{{DashboardConfig.StaticPrefix}}/js/status.js" defer></script>
-        <style>
-          body{margin:0;background:#060a1a;color:#dfe8ff;font:15px/1.5 system-ui,Segoe UI,Roboto,sans-serif}
-          main{max-width:760px;margin:0 auto;padding:28px 20px 60px}
-          h1{font-size:20px;letter-spacing:.08em;color:#22e3ff;margin:0 0 4px}
-          .sub{color:#8ea0cc;font-size:13px;margin-bottom:24px}
-          form{border:1px solid #1d2a55;border-radius:14px;background:#0b1230;padding:20px}
-          .row{margin:0 0 18px}
-          h2.group{font-size:12px;letter-spacing:.14em;text-transform:uppercase;color:#22e3ff;margin:26px 0 12px;
-            padding-top:14px;border-top:1px solid #1d2a55;scroll-margin-top:60px}
-          h2.group:first-of-type{margin-top:0;padding-top:0;border-top:0}
-          textarea{min-height:110px;font-family:ui-monospace,Consolas,monospace;resize:vertical}
-          label{display:block;color:#8ea0cc;font-size:13px;margin-bottom:4px}
-          input[type=text],input[type=password],select,textarea{box-sizing:border-box;width:100%;padding:9px 11px;border-radius:8px;
-            border:1px solid #24336a;background:#060a1a;color:#dfe8ff;font:inherit}
-          input[type=checkbox]{width:18px;height:18px}
-          .help{color:#6f7fa8;font-size:12px;margin-top:3px}
-          button{margin-top:8px;padding:10px 18px;border:0;border-radius:8px;background:#22e3ff;color:#04101c;
-            font-weight:600;font:inherit;cursor:pointer}
-          a{color:#22e3ff}
-        </style></head><body><main>
-          <h1>{{safeTitle.ToUpperInvariant()}}</h1>
-          <div class="sub">Settings · phase 1</div>
-          <form method="post" action="/settings">
-            <input type="hidden" name="{{fieldName}}" value="{{requestToken}}">
-            {{rows}}
-            <button type="submit">Save</button>
-          </form>
-          <p class="sub"><a href="/health">Health</a></p>
-        </main></body></html>
-        """;
-    return html;
-}
-
 /// <summary>
 /// Holds one UDP listener so it can be swapped at runtime when the settings change. A port
 /// already in use (the container owns 5514 until the cutover) is reported by the caller, not
@@ -824,6 +756,9 @@ public sealed class ListenerSlot
         _listener = null;
     }
 }
+
+/// <summary>The Settings tab's save: setting key to its new raw value.</summary>
+public sealed record SettingsSave(Dictionary<string, string?> Values);
 
 /// <summary>For the test host.</summary>
 public partial class Program;

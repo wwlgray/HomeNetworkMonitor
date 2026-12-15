@@ -15,7 +15,19 @@
   <ItemGroup>
     <PackageReference Include="Microsoft.EntityFrameworkCore.SqlServer" Version="10.0.16" />
     <PackageReference Include="Microsoft.EntityFrameworkCore.Sqlite" Version="10.0.16" />
-    <InternalsVisibleTo Include="HomeNetworkMonitor.Tests" />
+    <PackageReference Include="Fido2" Version="4.3.3" />
+    <PackageReference Include="MailKit" Version="5.1.0" />
+    <InternalsVisibleTo Include="HomeNetworkMonitor.Web.Tests" />
+  </ItemGroup>
+
+  <!--
+    Core: the push envelope, the payload types and the verifier, shared with home so the two can
+    never disagree. Dashboard: the dashboard front end (html, css, js, the map), served here as
+    static web assets under /_content/HomeNetworkMonitor.Dashboard - the same files home serves.
+  -->
+  <ItemGroup>
+    <ProjectReference Include="..\HomeNetworkMonitor.Core\HomeNetworkMonitor.Core.csproj" />
+    <ProjectReference Include="..\HomeNetworkMonitor.Dashboard\HomeNetworkMonitor.Dashboard.csproj" />
   </ItemGroup>
 
   <!-- The schema scripts ship next to the site, so it can set up an empty SQLite file itself. -->

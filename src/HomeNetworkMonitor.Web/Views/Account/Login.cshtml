@@ -1,0 +1,44 @@
+@{
+    Layout = null;
+    var error = ViewData["Error"] as string;
+    var noAdmin = ViewData["NoAdmin"] is true;
+    var setupOpen = ViewData["SetupOpen"] is true;
+    var returnUrl = ViewData["ReturnUrl"] as string ?? "/network";
+}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<partial name="_Head" />
+<title>Sign in · Home Network Monitor</title>
+</head>
+<body class="plain">
+<main class="auth">
+  <form method="post" action="/login" class="card" id="login-form">
+    <h1><span class="dot"></span>Home Network Monitor</h1>
+    <p class="sub">Sign in to the dashboard.</p>
+    @if (noAdmin)
+    {
+        <p class="note">No admin is set up yet.
+            @if (setupOpen) { <a href="/setup">Set one up now</a><text>.</text> }
+            else { <text>Set the setup token (Site__SetupToken) and open /setup, or run <code>HomeNetworkMonitor.Web set-admin</code>.</text> }
+        </p>
+    }
+    @if (error is not null) { <p class="err" role="alert">@error</p> }
+    @Html.AntiForgeryToken()
+    <input type="hidden" name="returnUrl" id="return-url" value="@returnUrl">
+    <label for="u">User name</label>
+    <input id="u" name="userName" type="text" autocomplete="username webauthn" required autofocus>
+    <label for="p">Password</label>
+    <input id="p" name="password" type="password" autocomplete="current-password" required>
+    <button class="btn" type="submit">Sign in</button>
+    <div id="passkey-box" hidden>
+      <div class="or">or</div>
+      <button class="btn secondary" type="button" id="passkey-login">Sign in with a passkey</button>
+    </div>
+    <p class="quiet" id="passkey-status" role="status" aria-live="polite"></p>
+    <p class="quiet"><a href="/">About this site</a></p>
+  </form>
+</main>
+<script src="/js/login.js"></script>
+</body>
+</html>

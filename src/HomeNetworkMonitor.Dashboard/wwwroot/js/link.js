@@ -56,7 +56,7 @@
   function render() {
     const box = $("#link-radios");
     const d = L.data;
-    if (!d || !d.configured) { box.innerHTML = `<section class="panel"><div class="empty">No radios set up. Enter them on the settings page.</div></section>`; return; }
+    if (!d || !d.configured) { box.innerHTML = `<section class="panel"><div class="empty">No radios set up. Enter them in the Settings tab.</div></section>`; return; }
     box.innerHTML = d.radios.map(r => {
       const local = r.latest.find(e => e.end === "local"), remote = r.latest.find(e => e.end === "remote");
       const state = r.ok ? `<span class="dot ok"></span>${esc(r.source)}` : `<span class="dot bad"></span>${esc(r.error || "no answer")}`;

@@ -1,4 +1,7 @@
 data/
+# ...but not the site's Data folder (the DbContext and entities): git on Windows matches
+# data/ case-insensitively, and the site's model would quietly never be committed.
+!src/HomeNetworkMonitor.Web/Data/
 .env
 *.zip
 *.png

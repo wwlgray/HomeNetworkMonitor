@@ -1,0 +1,22 @@
+@{
+    Layout = null;
+    var table = ViewData["Table"] as string;
+}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Database not set up · Home Network Monitor</title>
+<link rel="stylesheet" href="/css/site.css">
+</head>
+<body class="plain">
+<main class="card narrow">
+  <h1>The database is not set up yet</h1>
+  <p>This page needs the table <code>@table</code>, which does not exist yet.</p>
+  <p>On SQL Server, run the scripts in <code>Database/SqlServer</code> in order (they only create what is missing),
+     or run <code>HomeNetworkMonitor.Web db-init</code> on a machine that can reach the database. Then reload.</p>
+  <p><a href="/network">← Dashboard</a></p>
+</main>
+</body>
+</html>

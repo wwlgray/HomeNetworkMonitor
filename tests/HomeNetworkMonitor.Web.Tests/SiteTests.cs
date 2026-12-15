@@ -1,0 +1,355 @@
+using System.Net;
+using System.Net.Http.Json;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using HomeNetworkMonitor.Web.Data;
+using HomeNetworkMonitor.Web.Database;
+using HomeNetworkMonitor.Web.Services;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace HomeNetworkMonitor.Web.Tests;
+
+/// <summary>
+/// The whole site, as Program.cs wires it, on a throwaway SQLite file: the public homepage, the
+/// sign-in redirect for pages and 401 for the dashboard's endpoints, first-run setup with its token
+/// and its lock, the lockout, the Settings tab's save, a password change signing out the other
+/// sessions, and the set-admin command.
+/// </summary>
+public sealed partial class SiteTests : IDisposable
+{
+    private const string Password = "correct horse battery";
+    private readonly string _dataDir = Path.Combine(Path.GetTempPath(), "hnm-site-test-" + Guid.NewGuid().ToString("N"));
+    private readonly List<IDisposable> _owned = [];
+
+    public void Dispose()
+    {
+        foreach (var o in _owned) o.Dispose();
+        Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+    }
+
+    private WebApplicationFactory<Program> Site(string? setupToken = null)
+    {
+        var factory = new WebApplicationFactory<Program>().WithWebHostBuilder(b =>
+        {
+            b.UseEnvironment("Testing");
+            b.UseSetting("Site:DataDirectory", _dataDir);
+            b.UseSetting("Site:RequireHttps", "false");
+            b.UseSetting("Site:SetupToken", setupToken ?? "");
+        });
+        _owned.Add(factory);
+        return factory;
+    }
+
+    private static HttpClient Client(WebApplicationFactory<Program> site) =>
+        site.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false, HandleCookies = true });
+
+    private static async Task<string> TokenFrom(HttpClient client, string path)
+    {
+        var html = await client.GetStringAsync(path);
+        return FormToken().Match(html).Groups[1].Value;
+    }
+
+    private static async Task CreateAdminAsync(WebApplicationFactory<Program> site, string userName = "owner")
+    {
+        using var scope = site.Services.CreateScope();
+        await scope.ServiceProvider.GetRequiredService<AdminAccounts>().SetAsync(userName, Password);
+    }
+
+    private static async Task<HttpResponseMessage> SignInAsync(HttpClient client, string userName = "owner", string password = Password)
+    {
+        var token = await TokenFrom(client, "/login");
+        return await client.PostAsync("/login", new FormUrlEncodedContent(new Dictionary<string, string>
+        {
+            ["__RequestVerificationToken"] = token, ["userName"] = userName, ["password"] = password, ["returnUrl"] = "/network",
+        }));
+    }
+
+    // ---------------------------------------------------------------- public side
+
+    [Fact]
+    public async Task The_homepage_is_public_and_links_the_repo_and_the_sign_in()
+    {
+        var client = Client(Site());
+        var response = await client.GetAsync("/");
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var html = await response.Content.ReadAsStringAsync();
+        Assert.Contains("https://github.com/wwlgray/HomeNetworkMonitor", html);
+        Assert.Contains("href=\"/network\"", html);
+        Assert.Contains("id=\"install\"", html);
+        Assert.Contains("script-src 'self'", response.Headers.GetValues("Content-Security-Policy").Single());
+        Assert.DoesNotMatch(InlineScript(), html);
+        Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/healthz")).StatusCode);
+    }
+
+    [Theory]
+    [InlineData("/network")]
+    [InlineData("/network/")]
+    [InlineData("/network/live")]
+    [InlineData("/settings")]
+    public async Task A_page_sends_an_anonymous_visitor_to_the_sign_in(string path)
+    {
+        var response = await Client(Site()).GetAsync(path);
+        Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
+        Assert.StartsWith("/login", response.Headers.Location!.PathAndQuery);
+    }
+
+    [Theory]
+    [InlineData("/network/state")]
+    [InlineData("/network/api/stats")]
+    [InlineData("/network/api/settings")]
+    [InlineData("/network/api/account")]
+    [InlineData("/network/live/api/settings")]
+    [InlineData("/network/reveal?kind=ip&device=0123456789abcdef")]
+    public async Task The_dashboards_endpoints_answer_401_never_a_page(string path)
+    {
+        var response = await Client(Site()).GetAsync(path);
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task The_sign_in_page_says_when_there_is_no_admin_yet()
+    {
+        var html = await Client(Site(setupToken: "tok-123456789")).GetStringAsync("/login");
+        Assert.Contains("No admin is set up yet", html);
+        Assert.Contains("href=\"/setup\"", html);
+        Assert.DoesNotMatch(InlineScript(), html);
+    }
+
+    // ---------------------------------------------------------------- first-run setup
+
+    [Fact]
+    public async Task Setup_is_closed_without_a_token_and_writes_nothing()
+    {
+        var site = Site();
+        var client = Client(site);
+        var page = await client.GetStringAsync("/setup");
+        Assert.Contains("Setup is closed", page);
+        var response = await client.PostAsync("/setup", new FormUrlEncodedContent(new Dictionary<string, string>
+        {
+            ["__RequestVerificationToken"] = await TokenFrom(client, "/login"),
+            ["token"] = "", ["userName"] = "owner", ["password"] = Password, ["confirmation"] = Password,
+        }));
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        using var scope = site.Services.CreateScope();
+        Assert.False(await scope.ServiceProvider.GetRequiredService<AdminAccounts>().ExistsAsync());
+    }
+
+    [Fact]
+    public async Task Setup_takes_the_right_token_once_and_then_locks_itself()
+    {
+        var site = Site(setupToken: "tok-123456789");
+        var client = Client(site);
+        async Task<HttpResponseMessage> Post(string token) => await client.PostAsync("/setup", new FormUrlEncodedContent(new Dictionary<string, string>
+        {
+            ["__RequestVerificationToken"] = await TokenFrom(client, "/setup"),
+            ["token"] = token, ["userName"] = "owner", ["password"] = Password, ["confirmation"] = Password,
+        }));
+
+        var wrong = await Post("not-it");
+        Assert.Equal(HttpStatusCode.BadRequest, wrong.StatusCode);
+        Assert.Contains("setup token is not right", await wrong.Content.ReadAsStringAsync());
+
+        var right = await Post("tok-123456789");
+        Assert.Equal(HttpStatusCode.Redirect, right.StatusCode);
+        Assert.Equal("/network#settings", right.Headers.Location!.OriginalString);
+        // Signed in by the setup itself.
+        Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/network")).StatusCode);
+        // And closed for good, token or not.
+        Assert.Equal(HttpStatusCode.NotFound, (await Client(site).GetAsync("/setup")).StatusCode);
+    }
+
+    [Fact]
+    public void The_setup_token_compare_refuses_an_empty_or_unset_token()
+    {
+        Assert.False(Controllers.AccountController.TokenMatches(null, "x"));
+        Assert.False(Controllers.AccountController.TokenMatches("", ""));
+        Assert.False(Controllers.AccountController.TokenMatches("abc", ""));
+        Assert.False(Controllers.AccountController.TokenMatches("abc", "abd"));
+        Assert.True(Controllers.AccountController.TokenMatches("abc", " abc "));
+    }
+
+    // ---------------------------------------------------------------- sign-in
+
+    [Fact]
+    public async Task Five_wrong_passwords_lock_the_account_even_against_the_right_one()
+    {
+        var site = Site();
+        await CreateAdminAsync(site);
+        var client = Client(site);
+        for (var i = 0; i < AdminAccounts.MaxFailedLogins; i++)
+            Assert.Equal(HttpStatusCode.BadRequest, (await SignInAsync(client, password: "wrong password " + i)).StatusCode);
+
+        var locked = await SignInAsync(client);
+        Assert.Equal(HttpStatusCode.BadRequest, locked.StatusCode);
+        Assert.Contains("Too many wrong passwords", await locked.Content.ReadAsStringAsync());
+        Assert.Equal(HttpStatusCode.Redirect, (await client.GetAsync("/network")).StatusCode);
+    }
+
+    [Fact]
+    public async Task The_admin_signs_in_and_sees_the_dashboard_with_the_site_name()
+    {
+        var site = Site();
+        await CreateAdminAsync(site);
+        var client = Client(site);
+        var signIn = await SignInAsync(client);
+        Assert.Equal(HttpStatusCode.Redirect, signIn.StatusCode);
+        Assert.Equal("/network", signIn.Headers.Location!.OriginalString);
+
+        foreach (var path in new[] { "/network", "/network/live" })
+        {
+            var html = await client.GetStringAsync(path);
+            Assert.Contains("Home Network Monitor", html);
+            Assert.Contains("data-tab=\"settings\"", html);
+            Assert.Contains("<meta name=\"csrf\"", html);
+            Assert.DoesNotMatch(InlineScript(), html);
+        }
+        Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/network/state")).StatusCode);
+    }
+
+    // ---------------------------------------------------------------- settings tab
+
+    [Fact]
+    public async Task Settings_save_checks_every_value_and_writes_none_if_one_is_wrong()
+    {
+        var site = Site();
+        await CreateAdminAsync(site);
+        var client = Client(site);
+        await SignInAsync(client);
+
+        var settings = await client.GetFromJsonAsync<JsonElement>("/network/api/settings");
+        Assert.True(settings.GetProperty("account").GetBoolean());
+        var csrf = settings.GetProperty("csrf");
+        Assert.Equal("X-CSRF-TOKEN", csrf.GetProperty("header").GetString());
+        var keys = settings.GetProperty("items").EnumerateArray().Select(i => i.GetProperty("key").GetString()).ToList();
+        Assert.Contains(SiteSettings.RetentionDaysKey, keys);
+        Assert.Contains(SiteSettings.AlertEmailKey, keys);
+
+        HttpRequestMessage Save(object values) => new(HttpMethod.Post, "/network/api/settings")
+        {
+            Content = JsonContent.Create(new { values }),
+            Headers = { { "X-CSRF-TOKEN", csrf.GetProperty("token").GetString() } },
+        };
+
+        // One bad value: refused with its message, and the good one beside it is not written.
+        var bad = await client.SendAsync(Save(new Dictionary<string, string> { [SiteSettings.RetentionDaysKey] = "3", [SiteSettings.TitleKey] = "Cabin" }));
+        Assert.Equal(HttpStatusCode.BadRequest, bad.StatusCode);
+        Assert.Contains("from 7 to 365", await bad.Content.ReadAsStringAsync());
+
+        var good = await client.SendAsync(Save(new Dictionary<string, string> { [SiteSettings.RetentionDaysKey] = "45", [SiteSettings.TitleKey] = "Cabin" }));
+        Assert.Equal(HttpStatusCode.OK, good.StatusCode);
+        using (var scope = site.Services.CreateScope())
+        {
+            var s = scope.ServiceProvider.GetRequiredService<SiteSettings>();
+            Assert.Equal(45, await s.GetIntAsync(SiteSettings.RetentionDaysKey));
+            Assert.Equal("Cabin", await s.GetAsync(SiteSettings.TitleKey));
+        }
+        Assert.Contains("Cabin", await client.GetStringAsync("/network"));
+
+        // No antiforgery header: refused.
+        var forged = await client.PostAsync("/network/api/settings", JsonContent.Create(new { values = new Dictionary<string, string> { [SiteSettings.TitleKey] = "x" } }));
+        Assert.Equal(HttpStatusCode.BadRequest, forged.StatusCode);
+    }
+
+    [Theory]
+    [InlineData(SiteSettings.AlertEmailKey, "not an address", "not an email address")]
+    [InlineData(SiteSettings.TimeZoneKey, "Mars/Olympus", "not a time zone")]
+    [InlineData(SiteSettings.SilentMinutesKey, "1", "from 2 to 120")]
+    public void A_setting_that_cannot_be_used_says_why(string key, string value, string message)
+    {
+        var ex = Assert.Throws<SiteSettingException>(() => SiteSettings.Validate(SiteSettings.Find(key)!, value));
+        Assert.Contains(message, ex.Message);
+    }
+
+    // ---------------------------------------------------------------- account
+
+    [Fact]
+    public async Task A_password_change_signs_out_every_other_session_and_the_new_password_works()
+    {
+        var site = Site();
+        await CreateAdminAsync(site);
+        var phone = Client(site);
+        var laptop = Client(site);
+        await SignInAsync(phone);
+        await SignInAsync(laptop);
+        Assert.Equal(HttpStatusCode.OK, (await phone.GetAsync("/network/state")).StatusCode);
+
+        var settings = await laptop.GetFromJsonAsync<JsonElement>("/network/api/settings");
+        var change = new HttpRequestMessage(HttpMethod.Post, "/network/api/account/password")
+        {
+            Content = JsonContent.Create(new { current = Password, password = "a brand new passphrase", confirmation = "a brand new passphrase" }),
+            Headers = { { "X-CSRF-TOKEN", settings.GetProperty("csrf").GetProperty("token").GetString() } },
+        };
+        Assert.Equal(HttpStatusCode.OK, (await laptop.SendAsync(change)).StatusCode);
+
+        Assert.Equal(HttpStatusCode.OK, (await laptop.GetAsync("/network/state")).StatusCode); // this session stays
+        Assert.Equal(HttpStatusCode.Unauthorized, (await phone.GetAsync("/network/state")).StatusCode); // the other is out
+        Assert.Equal(HttpStatusCode.BadRequest, (await SignInAsync(Client(site))).StatusCode); // old password
+        Assert.Equal(HttpStatusCode.Redirect, (await SignInAsync(Client(site), password: "a brand new passphrase")).StatusCode);
+    }
+
+    [Fact]
+    public async Task Sign_out_needs_the_antiforgery_token()
+    {
+        var site = Site();
+        await CreateAdminAsync(site);
+        var client = Client(site);
+        await SignInAsync(client);
+        Assert.Equal(HttpStatusCode.BadRequest, (await client.PostAsync("/logout", new FormUrlEncodedContent([]))).StatusCode);
+        var html = await client.GetStringAsync("/network");
+        var token = FormToken().Match(html).Groups[1].Value;
+        var response = await client.PostAsync("/logout", new FormUrlEncodedContent(new Dictionary<string, string> { ["__RequestVerificationToken"] = token }));
+        Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await client.GetAsync("/network/state")).StatusCode);
+    }
+
+    // ---------------------------------------------------------------- set-admin
+
+    [Fact]
+    public async Task Set_admin_creates_the_admin_then_resets_it_and_refuses_arguments_and_mismatches()
+    {
+        Directory.CreateDirectory(_dataDir);
+        var connection = $"Data Source={Path.Combine(_dataDir, "cli.db")};Foreign Keys=True";
+        var root = AppContext.BaseDirectory;
+        var output = new StringWriter();
+        var error = new StringWriter();
+
+        Assert.Equal(SiteCommands.UnexpectedArgument,
+            await SiteCommands.SetAdminAsync(DatabaseProvider.Sqlite, connection, root, ["hunter2"], new StringReader(""), output, error));
+
+        Assert.Equal(SiteCommands.Refused, await SiteCommands.SetAdminAsync(DatabaseProvider.Sqlite, connection, root, [],
+            new StringReader($"owner\n{Password}\nsomething else\n"), output, error));
+
+        Assert.Equal(0, await SiteCommands.SetAdminAsync(DatabaseProvider.Sqlite, connection, root, [],
+            new StringReader($"owner\n{Password}\n{Password}\n"), output, error));
+        Assert.DoesNotContain(Password, output.ToString() + error.ToString());
+
+        var options = new DbContextOptionsBuilder<HnmDbContext>().UseSqlite(connection).Options;
+        await using (var db = new HnmDbContext(options))
+        {
+            var admin = Assert.Single(db.SiteAdmins);
+            Assert.Equal("owner", admin.UserName);
+            admin.Lockout_Date = DateTime.UtcNow.AddHours(1);
+            await db.SaveChangesAsync();
+        }
+
+        // Again: one admin still, a new name, the lockout cleared.
+        Assert.Equal(0, await SiteCommands.SetAdminAsync(DatabaseProvider.Sqlite, connection, root, [],
+            new StringReader($"owner2\n{Password}\n{Password}\n"), output, error));
+        await using (var db = new HnmDbContext(options))
+        {
+            var admin = Assert.Single(db.SiteAdmins);
+            Assert.Equal("owner2", admin.UserName);
+            Assert.Null(admin.Lockout_Date);
+        }
+    }
+
+    [GeneratedRegex("name=\"__RequestVerificationToken\" type=\"hidden\" value=\"([^\"]+)\"")]
+    private static partial Regex FormToken();
+
+    /// <summary>A script tag with a body: the CSP would block it.</summary>
+    [GeneratedRegex("<script(?![^>]*\\bsrc=)[^>]*>")]
+    private static partial Regex InlineScript();
+}

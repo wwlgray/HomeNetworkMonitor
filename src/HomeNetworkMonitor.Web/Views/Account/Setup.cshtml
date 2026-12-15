@@ -1,0 +1,44 @@
+@{
+    Layout = null;
+    var error = ViewData["Error"] as string;
+    var tokenConfigured = ViewData["TokenConfigured"] is true;
+}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<partial name="_Head" />
+<title>Set up · Home Network Monitor</title>
+</head>
+<body class="plain">
+<main class="auth">
+  @if (!tokenConfigured)
+  {
+      <div class="card narrow">
+        <h1><span class="dot"></span>Set up the admin</h1>
+        <p>Setup is closed: no setup token is configured.</p>
+        <p class="quiet">Set an environment secret <code>Site__SetupToken</code> to a long random value, restart the site and come back here.
+           Or, where you can run a command, use <code>HomeNetworkMonitor.Web set-admin</code>.</p>
+      </div>
+  }
+  else
+  {
+      <form method="post" action="/setup" class="card" autocomplete="off">
+        <h1><span class="dot"></span>Set up the admin</h1>
+        <p class="sub">The site has no admin yet. This page works once: when the admin exists, it closes.</p>
+        @if (error is not null) { <p class="err" role="alert">@error</p> }
+        @Html.AntiForgeryToken()
+        <label for="t">Setup token</label>
+        <input id="t" name="token" type="password" autocomplete="off" required autofocus>
+        <label for="u">User name</label>
+        <input id="u" name="userName" type="text" autocomplete="username" value="@(ViewData["UserName"] as string)" maxlength="100" required>
+        <label for="p">Password (12 characters or more)</label>
+        <input id="p" name="password" type="password" autocomplete="new-password" minlength="12" required>
+        <label for="c">Password again</label>
+        <input id="c" name="confirmation" type="password" autocomplete="new-password" minlength="12" required>
+        <button class="btn" type="submit">Create the admin</button>
+        <p class="quiet">Afterwards you can add a passkey in Settings → Account, and remove the setup token from the environment.</p>
+      </form>
+  }
+</main>
+</body>
+</html>

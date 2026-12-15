@@ -1,0 +1,123 @@
+using HomeNetworkMonitor.Web.Data;
+using HomeNetworkMonitor.Web.Database;
+using Microsoft.Data.Sqlite;
+using Microsoft.EntityFrameworkCore;
+
+namespace HomeNetworkMonitor.Web.Services;
+
+/// <summary>
+/// The site's own configuration (section "Site", or Site__* in the environment). Nothing here is a
+/// setting the admin changes in the dashboard - those are <see cref="SiteSettings"/>.
+/// </summary>
+public sealed class SiteOptions
+{
+    public const string SectionName = "Site";
+
+    /// <summary>"Sqlite" (the default: no database server needed) or "SqlServer".</summary>
+    public string DatabaseProvider { get; set; } = "Sqlite";
+
+    /// <summary>Where the SQLite file and the sign-in keys live. Default: App_Data next to the site.</summary>
+    public string? DataDirectory { get; set; }
+
+    /// <summary>The site's public address (https://example.com), for links in alert emails and as
+    /// the passkey origin. Without it the request's own address is used for passkeys and emails
+    /// carry no link.</summary>
+    public string? PublicUrl { get; set; }
+
+    /// <summary>
+    /// The one-time token the first-run setup page asks for. Set it as an environment secret
+    /// (Site__SetupToken), open /setup, create the admin; from then on setup is locked whatever
+    /// the token. Without one, setup is closed and the admin comes from the set-admin command.
+    /// </summary>
+    public string? SetupToken { get; set; }
+
+    /// <summary>Send the HSTS header and redirect http to https. On by default outside
+    /// Development; an intranet install on plain http turns it off.</summary>
+    public bool RequireHttps { get; set; } = true;
+
+    public DatabaseProvider Provider =>
+        string.Equals(DatabaseProvider, "SqlServer", StringComparison.OrdinalIgnoreCase) ? Database.DatabaseProvider.SqlServer : Database.DatabaseProvider.Sqlite;
+
+    public string DataDirectoryOrDefault(string contentRoot) =>
+        string.IsNullOrWhiteSpace(DataDirectory) ? Path.Combine(contentRoot, "App_Data") : DataDirectory;
+}
+
+/// <summary>
+/// Picks the database from configuration and gets it ready. SQLite (the default) is a file in the
+/// data directory, created and brought up to date from Database/Sqlite at start-up - nothing to
+/// install. SQL Server takes the connection string ConnectionStrings:Hnm (ConnectionStrings__Hnm),
+/// and its scripts are run by an administrator (or the db-init command); at start-up the site only
+/// says whether they have been.
+/// </summary>
+public static class SiteDatabase
+{
+    public const string ConnectionName = "Hnm";
+    public const string SqliteFileName = "homenetworkmonitor-site.db";
+
+    /// <summary>The connection string for the configured provider. Never logged.</summary>
+    public static string ConnectionString(IConfiguration configuration, SiteOptions site, string contentRoot)
+    {
+        var configured = configuration.GetConnectionString(ConnectionName);
+        if (site.Provider == DatabaseProvider.SqlServer)
+            return string.IsNullOrWhiteSpace(configured)
+                ? throw new InvalidOperationException("Site:DatabaseProvider is SqlServer but ConnectionStrings:Hnm is not set.")
+                : configured;
+        if (!string.IsNullOrWhiteSpace(configured)) return configured;
+        var directory = site.DataDirectoryOrDefault(contentRoot);
+        Directory.CreateDirectory(directory);
+        return new SqliteConnectionStringBuilder
+        {
+            DataSource = Path.Combine(directory, SqliteFileName),
+            ForeignKeys = true,
+        }.ToString();
+    }
+
+    public static void Configure(DbContextOptionsBuilder options, DatabaseProvider provider, string connectionString)
+    {
+        if (provider == DatabaseProvider.SqlServer)
+            options.UseSqlServer(connectionString, sql => sql.EnableRetryOnFailure(3));
+        else
+            options.UseSqlite(connectionString);
+    }
+
+    /// <summary>
+    /// At start-up: SQLite applies its scripts (each is idempotent); SQL Server is only checked, and
+    /// a missing script is logged - the pages then say what to run.
+    /// </summary>
+    public static async Task PrepareAsync(IServiceProvider services, DatabaseProvider provider, string contentRoot, ILogger logger, CancellationToken ct = default)
+    {
+        await using var scope = services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<HnmDbContext>();
+        var folder = SchemaScripts.Folder(contentRoot, provider);
+        if (provider == DatabaseProvider.Sqlite)
+        {
+            var connection = db.Database.GetDbConnection();
+            await connection.OpenAsync(ct);
+            try
+            {
+                // WAL: the dashboard reads while pushes write, without either waiting on the other.
+                await using (var wal = connection.CreateCommand())
+                {
+                    wal.CommandText = "PRAGMA journal_mode = WAL;";
+                    await wal.ExecuteNonQueryAsync(ct);
+                }
+                await SchemaScripts.ApplyAsync(connection, provider, folder, line => logger.LogInformation("Database: {Line}", line), ct);
+            }
+            finally { await connection.CloseAsync(); }
+            return;
+        }
+
+        try
+        {
+            var expected = SchemaScripts.List(folder).Select(f => Path.GetFileNameWithoutExtension(f)).ToList();
+            var applied = await db.Database.SqlQueryRaw<string>("SELECT Script AS Value FROM dbo.SiteSchemaScript").ToListAsync(ct);
+            var missing = expected.Except(applied, StringComparer.OrdinalIgnoreCase).ToList();
+            if (missing.Count > 0)
+                logger.LogWarning("Database: scripts not applied yet: {Missing}. Run them from Database/SqlServer, or the db-init command.", string.Join(", ", missing));
+        }
+        catch (Exception ex) when (ex is System.Data.Common.DbException or InvalidOperationException)
+        {
+            logger.LogWarning("Database: could not read SiteSchemaScript ({Message}). Run the scripts in Database/SqlServer, or the db-init command.", ex.Message);
+        }
+    }
+}

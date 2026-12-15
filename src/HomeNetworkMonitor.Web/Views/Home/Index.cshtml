@@ -1,0 +1,74 @@
+@{
+    Layout = null;
+    const string Repo = "https://github.com/wwlgray/HomeNetworkMonitor";
+}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<partial name="_Head" />
+<title>Home Network Monitor · see where your network's traffic goes</title>
+<meta name="description" content="A self-hosted dashboard for a home or small-office network: where every device's traffic goes, WAN and radio link health, key machines and alerts. Open source, runs on Windows with no database server.">
+</head>
+<body class="plain">
+<header class="home-top">
+  <a class="brand-mark" href="/"><span class="dot"></span>Home Network Monitor</a>
+  <nav>
+    <a href="#install">Install</a>
+    <a href="@Repo">GitHub</a>
+    <a href="/network">Sign in</a>
+  </nav>
+</header>
+
+<main class="home">
+  <section class="hero">
+    <div>
+      <h1>See where your network's traffic goes.</h1>
+      <p>Home Network Monitor watches your router and shows, live, which devices are talking to which companies and countries,
+         how your internet connections are doing, and when something needs you.</p>
+      <p>It runs on a Windows PC at home. This site is the optional hosted side: home pushes a signed, address-free picture
+         here, so you can check on things from your phone.</p>
+      <div class="actions">
+        <a class="btn" href="#install">Install it</a>
+        <a class="btn secondary" href="@Repo">Source on GitHub</a>
+      </div>
+    </div>
+    <img class="shot" src="/img/dashboard.png" alt="The dashboard: live WAN speeds, traffic chart and a world map of where traffic goes" width="1280" height="800">
+  </section>
+
+  <h2>What it shows</h2>
+  <div class="features">
+    <div class="card"><h3>Activity</h3><p>Traffic over the last hour to the last month, a flat map or globe of destinations, top devices, companies, countries and services.</p></div>
+    <div class="card"><h3>Devices</h3><p>Every device seen, online or not, with its live speed, charts and current connections. Addresses stay hidden until you ask.</p></div>
+    <div class="card"><h3>Health</h3><p>Key machines checked every 30 seconds, uptime over a day and a week, each internet connection's state, data use against a cap, and failovers.</p></div>
+    <div class="card"><h3>Link</h3><p>For a point-to-point radio link: signal, noise, capacity and use, both ends, live while you watch.</p></div>
+    <div class="card"><h3>Alerts</h3><p>Internet down, a weak link, a machine down, a new device, unusual upload, a data cap near. Emailed, with no storms.</p></div>
+    <div class="card"><h3>Private by design</h3><p>Home only ever sends; nothing can reach in. Pushes are signed, and no LAN address or MAC appears in the hosted dashboard.</p></div>
+  </div>
+
+  <h2>Screenshots</h2>
+  <div class="shots">
+    <figure><img class="shot" src="/img/devices.png" alt="The Devices tab" width="1280" height="800" loading="lazy"><figcaption>Devices: who is online, and what each one is doing.</figcaption></figure>
+    <figure><img class="shot" src="/img/health.png" alt="The Health tab" width="1280" height="800" loading="lazy"><figcaption>Health: key machines, connections and failovers.</figcaption></figure>
+    <figure><img class="shot" src="/img/phone.png" alt="The dashboard on a phone" width="390" height="844" loading="lazy"><figcaption>On a phone, installable to the home screen.</figcaption></figure>
+  </div>
+
+  <h2 id="install">Install</h2>
+  <p>On the Windows PC that will watch the network (it needs .NET 10 and an admin prompt):</p>
+  <ol class="steps">
+    <li>Get the source from <a href="@Repo">GitHub</a> and build the service:
+      <pre>dotnet publish src/HomeNetworkMonitor.Service -c Release -o C:\Services\HomeNetworkMonitor</pre></li>
+    <li>Install it as a Windows service and set the admin password (PowerShell, as administrator):
+      <pre>sc.exe create HomeNetworkMonitor binPath= "C:\Services\HomeNetworkMonitor\HomeNetworkMonitor.Service.exe" start= delayed-auto
+&amp; "C:\Services\HomeNetworkMonitor\HomeNetworkMonitor.Service.exe" set-admin
+sc.exe start HomeNetworkMonitor</pre></li>
+    <li>Open <code>http://localhost:8090</code>, sign in, and enter your router in Settings. Point the router's NetFlow and syslog at this PC.</li>
+    <li>Optional: run this website too (SQLite, no database server) and set its address in home's Settings to see everything from anywhere.</li>
+  </ol>
+  <p class="quiet">The <a href="@Repo#readme">README</a> covers router setup, SQL Server, and running behind a reverse proxy.</p>
+</main>
+
+<footer class="home-foot">
+  Home Network Monitor is open source (AGPL-3.0). <a href="@Repo">github.com/wwlgray/HomeNetworkMonitor</a>
+</footer>
+</body>
+</html>
