@@ -13,3 +13,15 @@ TestResults/
 
 # Output of `dotnet publish` for the Windows service. Built, not source.
 .publish-hnm/
+
+# Private working files: keys, connection secrets, briefs, install scripts, screenshots, tools.
+# Never pushed.
+private/
+
+# Certificates and keys never go in git, wherever they land.
+*.key
+*.pem
+*.pfx
+*.crt
+*.csr
+.secrets/
