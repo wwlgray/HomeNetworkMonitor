@@ -35,6 +35,21 @@ public sealed class SiteOptions
     /// Development; an intranet install on plain http turns it off.</summary>
     public bool RequireHttps { get; set; } = true;
 
+    /// <summary>
+    /// SQL Server by parts, for a host that cannot store a value holding ';' or '=' (so it cannot
+    /// hold a whole connection string): Site__Db__Server, __Database, __User, __Password. Used only
+    /// when ConnectionStrings:Hnm is empty and the provider is SqlServer.
+    /// </summary>
+    public DbParts Db { get; set; } = new();
+
+    public sealed class DbParts
+    {
+        public string? Server { get; set; }
+        public string? Database { get; set; }
+        public string? User { get; set; }
+        public string? Password { get; set; }
+    }
+
     public DatabaseProvider Provider =>
         string.Equals(DatabaseProvider, "SqlServer", StringComparison.OrdinalIgnoreCase) ? Database.DatabaseProvider.SqlServer : Database.DatabaseProvider.Sqlite;
 
@@ -45,8 +60,8 @@ public sealed class SiteOptions
 /// <summary>
 /// Picks the database from configuration and gets it ready. SQLite (the default) is a file in the
 /// data directory, created and brought up to date from Database/Sqlite at start-up - nothing to
-/// install. SQL Server takes the connection string ConnectionStrings:Hnm (ConnectionStrings__Hnm),
-/// and its scripts are run by an administrator (or the db-init command); at start-up the site only
+/// install. SQL Server takes the connection string ConnectionStrings:Hnm (ConnectionStrings__Hnm), or
+/// failing that builds one from Site:Db:Server/Database/User/Password; its scripts are run by an administrator (or the db-init command); at start-up the site only
 /// says whether they have been.
 /// </summary>
 public static class SiteDatabase
@@ -59,9 +74,7 @@ public static class SiteDatabase
     {
         var configured = configuration.GetConnectionString(ConnectionName);
         if (site.Provider == DatabaseProvider.SqlServer)
-            return string.IsNullOrWhiteSpace(configured)
-                ? throw new InvalidOperationException("Site:DatabaseProvider is SqlServer but ConnectionStrings:Hnm is not set.")
-                : configured;
+            return string.IsNullOrWhiteSpace(configured) ? FromParts(site.Db) : configured;
         if (!string.IsNullOrWhiteSpace(configured)) return configured;
         var directory = site.DataDirectoryOrDefault(contentRoot);
         Directory.CreateDirectory(directory);
@@ -70,6 +83,33 @@ public static class SiteDatabase
             DataSource = Path.Combine(directory, SqliteFileName),
             ForeignKeys = true,
         }.ToString();
+    }
+
+    /// <summary>
+    /// The SQL Server connection string built from its parts. Encrypted, and the server's
+    /// certificate is trusted as presented (shared hosts present one that does not match the name
+    /// the site connects by). Says which parts are missing - by name, never by value.
+    /// </summary>
+    public static string FromParts(SiteOptions.DbParts db)
+    {
+        var missing = new List<string>();
+        if (string.IsNullOrWhiteSpace(db.Server)) missing.Add("Site:Db:Server");
+        if (string.IsNullOrWhiteSpace(db.Database)) missing.Add("Site:Db:Database");
+        if (string.IsNullOrWhiteSpace(db.User)) missing.Add("Site:Db:User");
+        if (string.IsNullOrEmpty(db.Password)) missing.Add("Site:Db:Password");
+        if (missing.Count > 0)
+            throw new InvalidOperationException("Site:DatabaseProvider is SqlServer but ConnectionStrings:Hnm is not set, and the "
+                + "parts to build it are missing: " + string.Join(", ", missing) + ".");
+        return new Microsoft.Data.SqlClient.SqlConnectionStringBuilder
+        {
+            DataSource = db.Server!.Trim(),
+            InitialCatalog = db.Database!.Trim(),
+            UserID = db.User!.Trim(),
+            Password = db.Password,
+            Encrypt = Microsoft.Data.SqlClient.SqlConnectionEncryptOption.Mandatory,
+            TrustServerCertificate = true,
+            ApplicationName = "HomeNetworkMonitor.Web",
+        }.ConnectionString;
     }
 
     public static void Configure(DbContextOptionsBuilder options, DatabaseProvider provider, string connectionString)

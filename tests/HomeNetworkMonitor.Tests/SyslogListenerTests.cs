@@ -40,8 +40,9 @@ public class SyslogListenerTests
                     "<13>Dec 13 12:00:01 router WAN up");
 
         Assert.True(gate.Wait(TimeSpan.FromSeconds(5)), "no lines arrived");
-        // Wait a beat for the second line too.
-        Thread.Sleep(200);
+        // Both lines, however slow the machine: a blind sleep for the second one failed under load.
+        var deadline = DateTime.UtcNow.AddSeconds(10);
+        while (DateTime.UtcNow < deadline) { lock (seen) if (seen.Count >= 2) break; Thread.Sleep(20); }
         lock (seen)
         {
             Assert.Equal(2, seen.Count);

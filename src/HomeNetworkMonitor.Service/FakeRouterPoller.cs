@@ -61,9 +61,14 @@ public sealed class FakeRouterPoller : IDisposable
     /// </summary>
     public void FreezeAfterFirstPoll() => _frozen = true;
 
-    /// <summary>Tests only: blocks until the first poll has completed. Throws if the poller was
-    /// disposed first.</summary>
-    public void WaitForFirstPoll() => _firstPoll.Wait(TimeSpan.FromSeconds(10));
+    /// <summary>Tests only: blocks until the first poll has completed - its inventory, rates and
+    /// WAN records included. Throws when it has not within a minute, rather than letting the test
+    /// carry on with no poll and fail somewhere less obvious.</summary>
+    public void WaitForFirstPoll()
+    {
+        if (!_firstPoll.Wait(TimeSpan.FromMinutes(1)))
+            throw new TimeoutException("The poller's first poll did not complete within a minute.");
+    }
 
     /// <summary>The state the dashboard reads: the last poll's, or - while a run of failed polls
     /// is younger than <see cref="PollFold.HoldLastGoodFor"/> - the last good one, carrying the

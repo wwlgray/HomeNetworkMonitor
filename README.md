@@ -111,7 +111,8 @@ Configuration (environment variables shown; the same keys work in `appsettings.j
 | Setting | What it does |
 |---|---|
 | `Site__DatabaseProvider` | `Sqlite` (default) or `SqlServer` |
-| `ConnectionStrings__Hnm` | the database. SQLite defaults to `App_Data\homenetworkmonitor-site.db` next to the executable; SQL Server needs it |
+| `ConnectionStrings__Hnm` | the database. SQLite defaults to `App_Data\homenetworkmonitor-site.db` next to the executable; for SQL Server, this or the parts below |
+| `Site__Db__Server`, `__Database`, `__User`, `__Password` | SQL Server by parts, for a host that won't store `;` or `=` ([docs/sql-server.md](docs/sql-server.md)) |
 | `Site__DataDirectory` | where the SQLite file and the sign-in keys live (default `App_Data` next to the executable) |
 | `Site__PublicUrl` | the site's public address, for links in alert emails and as the passkey origin |
 | `Site__SetupToken` | on a host where you can't run `set-admin`: set it, open `/setup` once, create the admin; setup then closes for good |
@@ -121,6 +122,7 @@ Configuration (environment variables shown; the same keys work in `appsettings.j
 On SQL Server, run the scripts in `src/HomeNetworkMonitor.Web/Database/SqlServer` in order (or
 `HomeNetworkMonitor.Web db-init`, which applies them using the site's own configuration). They are
 plain, idempotent SQL; there are no EF migrations. `Database/Sqlite` holds the same schema for SQLite.
+[docs/sql-server.md](docs/sql-server.md) has the details.
 
 ## Build and test
 

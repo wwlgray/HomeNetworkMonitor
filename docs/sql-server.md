@@ -1,0 +1,63 @@
+# Running the website on SQL Server
+
+The website uses SQLite unless you tell it otherwise, and SQLite needs nothing installed. Use SQL
+Server when your host gives you one, or when you already run one.
+
+## 1. Create the tables
+
+The schema is plain SQL in `src/HomeNetworkMonitor.Web/Database/SqlServer`, run in file-name order.
+Each script only creates what is missing, so running one twice changes nothing, and each records
+itself in `dbo.SiteSchemaScript`. There are no EF migrations.
+
+Either run them with your usual tool (SSMS, Azure Data Studio, `sqlcmd -i`), or let the site do it
+with the same configuration it runs with:
+
+```powershell
+HomeNetworkMonitor.Web.exe db-init
+```
+
+The account needs rights to create tables and indexes for this step only; the site itself only
+reads and writes rows. At start-up the site checks `dbo.SiteSchemaScript` and logs any script that
+has not been applied; a page that needs a missing table says so instead of failing.
+
+## 2. Tell the site where the database is
+
+Set `Site__DatabaseProvider` to `SqlServer`, then give the connection in one of two ways.
+
+**A whole connection string** in `ConnectionStrings__Hnm`:
+
+```
+Server=sql.example.com;Database=hnm;User Id=hnm_user;Password=...;Encrypt=True
+```
+
+**Or the parts**, for a host whose control panel will not store a value containing `;` or `=`:
+
+| Setting | Value |
+|---|---|
+| `Site__Db__Server` | the server, e.g. `sql.example.com` or `sql.example.com,1433` |
+| `Site__Db__Database` | the database name |
+| `Site__Db__User` | the SQL login |
+| `Site__Db__Password` | its password |
+
+The site builds the connection from the parts only when `ConnectionStrings__Hnm` is empty. It
+always encrypts the connection (`Encrypt=True`) and trusts the certificate the server presents
+(`TrustServerCertificate=True`), because shared hosts often present one that does not match the
+name you connect by. A part that is missing stops the site at start-up with the name of the setting
+- never its value. Neither the string nor any part of it is logged.
+
+## 3. Set the admin
+
+On a machine that can reach the database, with the same settings in the environment:
+
+```powershell
+HomeNetworkMonitor.Web.exe set-admin
+```
+
+It asks for a user name and the password twice, with the echo off. Where you can't run a command
+on the host, set `Site__SetupToken` instead and open `/setup` once.
+
+## Moving between SQLite and SQL Server
+
+The two schemas have the same tables and columns (a test holds them to it), so rows copy across
+with any tool that copies tables by name. Copy parents before children (`NetworkSnapshot` before
+`NetworkSnapshotDevice`, `NetworkRollup` before `NetworkRollupDevice`) and keep the identity values.

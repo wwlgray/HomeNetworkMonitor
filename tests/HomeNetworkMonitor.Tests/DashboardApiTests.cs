@@ -156,10 +156,11 @@ public class DashboardApiTests : IDisposable
     public void Every_reported_client_is_online_and_the_gone_devices_are_returning()
     {
         using var h = Seed();
-        // Wait for the fake poller's first tick so the inventory reflects the fold.
-        var deadline = DateTime.UtcNow.AddSeconds(10);
-        while (h.Poller.Last.Wan.Count == 0 && DateTime.UtcNow < deadline)
-            Thread.Sleep(100);
+        // One whole poll, then no more: WaitForFirstPoll returns after the poll's inventory fold,
+        // not just after Last is set - waiting on Last.Wan raced the fold (and gave up after ten
+        // seconds), which failed under load with fewer than ten devices online.
+        h.Poller.FreezeAfterFirstPoll();
+        h.Poller.WaitForFirstPoll();
         var payload = DashboardApi.Stats(h.Store, h.Inventory, h.Live, h.Poller, "24h", null);
 
         // The poller reports ten clients; every one of them must read online, and the two
@@ -247,11 +248,11 @@ public class DashboardApiTests : IDisposable
     public void The_router_view_carries_status_and_clients_but_no_addresses()
     {
         using var h = Seed();
-        // The fake poller's loop waits five seconds before its first tick, so the test waits
-        // for one poll to land rather than sleeping blindly.
-        var deadline = DateTime.UtcNow.AddSeconds(10);
-        while (h.Poller.Last.Wan.Count == 0 && DateTime.UtcNow < deadline)
-            Thread.Sleep(100);
+        // One whole poll, then no more: WaitForFirstPoll returns after the poll's inventory fold,
+        // not just after Last is set - waiting on Last.Wan raced the fold (and gave up after ten
+        // seconds), which failed under load with fewer than ten devices online.
+        h.Poller.FreezeAfterFirstPoll();
+        h.Poller.WaitForFirstPoll();
         var payload = DashboardApi.Stats(h.Store, h.Inventory, h.Live, h.Poller, "24h", null);
 
         Assert.NotNull(payload.Router);
