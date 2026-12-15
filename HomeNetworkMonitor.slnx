@@ -6,8 +6,10 @@
     <Project Path="src/HomeNetworkMonitor.Ingest/HomeNetworkMonitor.Ingest.csproj" />
     <Project Path="src/HomeNetworkMonitor.Import/HomeNetworkMonitor.Import.csproj" />
     <Project Path="src/HomeNetworkMonitor.Service/HomeNetworkMonitor.Service.csproj" />
+    <Project Path="src/HomeNetworkMonitor.Web/HomeNetworkMonitor.Web.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/HomeNetworkMonitor.Tests/HomeNetworkMonitor.Tests.csproj" />
+    <Project Path="tests/HomeNetworkMonitor.Web.Tests/HomeNetworkMonitor.Web.Tests.csproj" />
   </Folder>
 </Solution>
