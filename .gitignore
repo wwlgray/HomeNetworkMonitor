@@ -31,3 +31,5 @@ private/
 
 # The website homepage's screenshots (demo data only) are part of the site.
 !src/HomeNetworkMonitor.Web/wwwroot/img/*.png
+# ...and the app icons: ignored, they never reached a clean checkout and the live site served 404s.
+!src/HomeNetworkMonitor.Dashboard/wwwroot/icons/*.png
