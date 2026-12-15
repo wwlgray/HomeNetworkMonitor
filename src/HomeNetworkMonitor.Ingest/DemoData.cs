@@ -96,6 +96,7 @@ public sealed class DemoData : IDisposable
     private readonly LiveState _live;
     private readonly DeviceInventory _inventory;
     private readonly EventStore _events;
+    private readonly TimeProvider _clock;
     private readonly Random _random = new(20261213); // fixed seed: the demo looks the same every run
     private CancellationTokenSource? _stop;
     private Task? _loop;
@@ -115,8 +116,9 @@ public sealed class DemoData : IDisposable
     public const string DemoAdminPassword = "demo-only-not-real-123";
 
     public DemoData(Database.Store store, TrafficAggregator traffic, LiveState live,
-                    DeviceInventory inventory, EventStore events)
+                    DeviceInventory inventory, EventStore events, TimeProvider? clock = null)
     {
+        _clock = clock ?? TimeProvider.System;
         _store = store;
         _traffic = traffic;
         _live = live;
@@ -161,11 +163,13 @@ public sealed class DemoData : IDisposable
     {
         var existing = _store.Query("SELECT COUNT(*) FROM traffic;", r => { r.Read(); return r.GetInt64(0); });
         if (existing > 0) return;
-        SeededAt = DateTimeOffset.UtcNow;
-        SeedDevices();
+        // One moment for the whole seed: each step reading the clock on its own could land on
+        // either side of an hour or a day, and the steps would disagree about "now".
+        SeededAt = _clock.GetUtcNow();
+        SeedDevices(SeededAt);
         SeedRemotes();
-        SeedTraffic();
-        SeedEvents();
+        SeedTraffic(SeededAt);
+        SeedEvents(SeededAt);
     }
 
     /// <summary>
@@ -176,9 +180,9 @@ public sealed class DemoData : IDisposable
     /// The timestamps are ISO-8601 round-trip ("O") strings, the same form every other writer of
     /// these columns uses, because the dashboard reads them back as unix seconds.
     /// </summary>
-    public void SeedDevices()
+    public void SeedDevices(DateTimeOffset? at = null)
     {
-        var now = DateTimeOffset.UtcNow;
+        var now = at ?? _clock.GetUtcNow();
 
         for (var i = 0; i < Clients.Length; i++)
         {
@@ -241,9 +245,9 @@ public sealed class DemoData : IDisposable
 
     /// <summary>Seeds 30 days of minute traffic and folds it into hourly and daily rows with the
     /// production rollup.</summary>
-    public void SeedTraffic()
+    public void SeedTraffic(DateTimeOffset? at = null)
     {
-        var now = DateTimeOffset.UtcNow;
+        var now = at ?? _clock.GetUtcNow();
         var nowSec = now.ToUnixTimeSeconds();
         var weights = Destinations.Select(d => (double)d.Weight).ToArray();
         var totalWeight = weights.Sum();
@@ -300,9 +304,9 @@ public sealed class DemoData : IDisposable
     }
 
     /// <summary>Seeds a few firewall denies and router messages, spread over the last day.</summary>
-    public void SeedEvents()
+    public void SeedEvents(DateTimeOffset? at = null)
     {
-        var nowSec = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        var nowSec = (at ?? _clock.GetUtcNow()).ToUnixTimeSeconds();
         for (var i = 0; i < 40; i++)
         {
             var t = nowSec - _random.Next(0, 86400);
