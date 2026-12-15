@@ -175,12 +175,18 @@ public sealed partial class IconTests : IDisposable
             { ["__RequestVerificationToken"] = token, ["userName"] = "owner", ["password"] = Password }));
         pages.Add(await client.GetStringAsync("/network"));
 
-        // The site's own files: under /js/ and /css/ (the Dashboard's files come from its library).
+        // Every script and stylesheet the pages link: the site's own (/js/, /css/) and the Dashboard
+        // library's (/_content/HomeNetworkMonitor.Dashboard/...), all from embedded copies. The live
+        // site lost js/tabs.js this way: new to the library, unreadable on the host.
         var links = pages.SelectMany(html => SiteAssetLink().Matches(html).Select(m => m.Groups["href"].Value.Split('?')[0]))
             .ToHashSet(StringComparer.Ordinal);
         Assert.Contains("/js/demo-config.js", links);
         Assert.Contains("/js/demo-page.js", links);
         Assert.Contains("/css/site.css", links);
+        Assert.Contains("/_content/HomeNetworkMonitor.Dashboard/js/tabs.js", links);
+        Assert.Contains("/_content/HomeNetworkMonitor.Dashboard/map.js", links);
+        Assert.Contains("/_content/HomeNetworkMonitor.Dashboard/vendor/d3.min.js", links);
+        Assert.Contains("/_content/HomeNetworkMonitor.Dashboard/css/dashboard.css", links);
 
         var root = AppContext.BaseDirectory;
         while (root is not null && !File.Exists(Path.Combine(root, "HomeNetworkMonitor.slnx"))) root = Path.GetDirectoryName(root);
@@ -191,7 +197,9 @@ public sealed partial class IconTests : IDisposable
             Assert.True(response.StatusCode == HttpStatusCode.OK, $"{href} answered {(int)response.StatusCode}");
             Assert.Equal(href.EndsWith(".js", StringComparison.Ordinal) ? "text/javascript" : "text/css", response.Content.Headers.ContentType?.MediaType);
             Assert.True(response.Headers.CacheControl?.NoCache, $"{href} should be revalidated on every load");
-            var file = Path.Combine(root!, "src", "HomeNetworkMonitor.Web", "wwwroot", href.TrimStart('/').Replace('/', Path.DirectorySeparatorChar));
+            var file = href.StartsWith(EmbeddedAssets.LibraryPrefix, StringComparison.Ordinal)
+                ? Path.Combine(root!, "src", "HomeNetworkMonitor.Dashboard", "wwwroot", href[EmbeddedAssets.LibraryPrefix.Length..].Replace('/', Path.DirectorySeparatorChar))
+                : Path.Combine(root!, "src", "HomeNetworkMonitor.Web", "wwwroot", href.TrimStart('/').Replace('/', Path.DirectorySeparatorChar));
             Assert.Equal(await File.ReadAllBytesAsync(file), await response.Content.ReadAsByteArrayAsync());
 
             using var again = new HttpRequestMessage(HttpMethod.Get, href);
@@ -203,6 +211,15 @@ public sealed partial class IconTests : IDisposable
         foreach (var folder in new[] { "js", "css" })
             foreach (var file in Directory.EnumerateFiles(Path.Combine(root!, "src", "HomeNetworkMonitor.Web", "wwwroot", folder), "*", SearchOption.AllDirectories))
                 Assert.Contains("/" + Path.GetRelativePath(Path.Combine(root!, "src", "HomeNetworkMonitor.Web", "wwwroot"), file).Replace('\\', '/'), EmbeddedAssets.Paths);
+        // And every file of the Dashboard library the static files would serve (map.js fetches the
+        // vendor map data; the flags are image URLs), so a new one is covered without a new line here.
+        var library = Path.Combine(root!, "src", "HomeNetworkMonitor.Dashboard", "wwwroot");
+        foreach (var file in Directory.EnumerateFiles(library, "*.*", SearchOption.AllDirectories).Where(f => Path.GetExtension(f).Length > 0))
+            Assert.Contains(EmbeddedAssets.LibraryPrefix + Path.GetRelativePath(library, file).Replace('\\', '/'), EmbeddedAssets.Paths);
+        var map = await client.GetAsync("/_content/HomeNetworkMonitor.Dashboard/vendor/countries-110m.json");
+        Assert.Equal(HttpStatusCode.OK, map.StatusCode);
+        Assert.Equal("application/json", map.Content.Headers.ContentType?.MediaType);
+        Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync("/_content/HomeNetworkMonitor.Dashboard/js/nope.js")).StatusCode);
     }
 
     [Fact]
@@ -232,6 +249,6 @@ public sealed partial class IconTests : IDisposable
     [GeneratedRegex("<link rel=\"manifest\" href=\"(?<href>[^\"]+)\"")]
     private static partial Regex ManifestLink();
 
-    [GeneratedRegex("(?:src|href)=\"(?<href>/(?:js|css)/[^\"]+)\"")]
+    [GeneratedRegex("(?:src|href)=\"(?<href>/(?:js/|css/|_content/HomeNetworkMonitor\\.Dashboard/)[^\"]+\\.(?:js|css)(?:\\?[^\"]*)?)\"")]
     private static partial Regex SiteAssetLink();
 }

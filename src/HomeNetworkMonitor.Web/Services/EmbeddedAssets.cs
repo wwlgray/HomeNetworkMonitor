@@ -6,23 +6,29 @@ namespace HomeNetworkMonitor.Web.Services;
 /// <summary>
 /// Files the site's pages cannot work without, served from copies embedded in this assembly at
 /// the URLs the pages and the manifest already link:
-///   - the icons: /favicon.ico and /_content/HomeNetworkMonitor.Dashboard/icons/*;
+///   - every file of the Dashboard library: /_content/HomeNetworkMonitor.Dashboard/* (its
+///     scripts, styles, map.js, vendor, flags and icons), and /favicon.ico;
 ///   - the site's own scripts and styles: /js/* and /css/*.
 /// On the shared host, files new to a publish could come out unreadable by the site's account and
 /// answer 404 with an empty body - first every new icon, then the demo's two scripts, which left
-/// /demo with an empty map. These never touch the file system, so file permissions cannot take them
-/// away. Runs before the static files, for these paths only - every other file is served as before.
-/// Icons get a long cache; scripts and styles are revalidated on every load (no-cache), so a new
-/// release reaches the browser at once. Both carry an ETag and answer 304 when it matches.
+/// /demo with an empty map, then the library's new js/tabs.js. These never touch the file system,
+/// so file permissions cannot take them away. Runs before the static files, for these paths only -
+/// every other file is served as before. Icons get a long cache; everything else is revalidated on
+/// every load (no-cache), so a new release reaches the browser at once. All carry an ETag and
+/// answer 304 when it matches.
 /// </summary>
 public static class EmbeddedAssets
 {
-    public const string IconPrefix = "/_content/HomeNetworkMonitor.Dashboard/icons/";
+    public const string LibraryPrefix = "/_content/HomeNetworkMonitor.Dashboard/";
+    public const string IconPrefix = LibraryPrefix + "icons/";
     public const string IconCacheControl = "public, max-age=2592000"; // 30 days
     public const string CodeCacheControl = "no-cache";
 
     /// <summary>One embedded file, ready to send.</summary>
     public sealed record Asset(byte[] Bytes, string ContentType, string ETag, string CacheControl);
+
+    // Before ByPath: static fields start in the order they are written, and Load needs it.
+    private static readonly Microsoft.AspNetCore.StaticFiles.FileExtensionContentTypeProvider Types = new();
 
     private static readonly FrozenDictionary<string, Asset> ByPath = Load();
 
@@ -54,8 +60,9 @@ public static class EmbeddedAssets
         return true;
     }
 
-    // The resources are named in the csproj: "icons/<file>" for the Dashboard's icons,
+    // The resources are named in the csproj: "dash/<path>" for the Dashboard library's files,
     // "favicon.ico" for the site's own, and "site/<path under wwwroot>" for its scripts and styles.
+    // A file of a type the static files would not serve either (no known extension) is left out.
     private static FrozenDictionary<string, Asset> Load()
     {
         var assembly = typeof(EmbeddedAssets).Assembly;
@@ -63,7 +70,11 @@ public static class EmbeddedAssets
         foreach (var name in assembly.GetManifestResourceNames())
         {
             string path, cache;
-            if (name.StartsWith("icons/", StringComparison.Ordinal)) (path, cache) = (IconPrefix + name["icons/".Length..], IconCacheControl);
+            if (name.StartsWith("dash/", StringComparison.Ordinal))
+            {
+                path = LibraryPrefix + name["dash/".Length..];
+                cache = path.StartsWith(IconPrefix, StringComparison.OrdinalIgnoreCase) ? IconCacheControl : CodeCacheControl;
+            }
             else if (name == "favicon.ico") (path, cache) = ("/favicon.ico", IconCacheControl);
             else if (name.StartsWith("site/", StringComparison.Ordinal)) (path, cache) = ("/" + name["site/".Length..], CodeCacheControl);
             else continue;
@@ -72,18 +83,18 @@ public static class EmbeddedAssets
             stream.CopyTo(copy);
             var bytes = copy.ToArray();
             var etag = "\"" + Convert.ToHexStringLower(SHA256.HashData(bytes))[..20] + "\"";
-            assets[path] = new Asset(bytes, ContentTypeOf(name), etag, cache);
+            if (ContentTypeOf(name) is not { } type) continue;
+            assets[path] = new Asset(bytes, type, etag, cache);
         }
         return assets.ToFrozenDictionary(StringComparer.OrdinalIgnoreCase);
     }
 
-    private static string ContentTypeOf(string name) => Path.GetExtension(name).ToLowerInvariant() switch
+    /// <summary>The type the static files would send (text types with charset=utf-8), the web app
+    /// manifest's own type, or null for a file they would not serve.</summary>
+    private static string? ContentTypeOf(string name)
     {
-        ".png" => "image/png",
-        ".svg" => "image/svg+xml",
-        ".ico" => "image/x-icon",
-        ".js" => "text/javascript; charset=utf-8",
-        ".css" => "text/css; charset=utf-8",
-        _ => "application/octet-stream",
-    };
-}
+        var extension = Path.GetExtension(name).ToLowerInvariant();
+        if (extension == ".webmanifest") return "application/manifest+json";
+        if (!Types.TryGetContentType(name, out var type)) return null;
+        return type.StartsWith("text/", StringComparison.Ordinal) || type == "application/json" ? type + "; charset=utf-8" : type;
+    }}

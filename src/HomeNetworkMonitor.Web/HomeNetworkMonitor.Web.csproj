@@ -38,12 +38,13 @@
   </ItemGroup>
 
   <!--
-    The icons and the site's own scripts and styles, embedded: Services/EmbeddedAssets.cs serves
-    them at their usual URLs from these copies, so file permissions on the host cannot hide them.
-    The files stay in wwwroot as well.
+    Every file of the Dashboard library (scripts, styles, map.js, vendor, flags, icons), the site's
+    favicon and its own scripts and styles, embedded: Services/EmbeddedAssets.cs serves them at
+    their usual URLs from these copies, so file permissions on the host cannot hide them. The files
+    stay in wwwroot (and the library's static web assets) as well.
   -->
   <ItemGroup>
-    <EmbeddedResource Include="..\HomeNetworkMonitor.Dashboard\wwwroot\icons\*" LogicalName="icons/%(Filename)%(Extension)" WithCulture="false" />
+    <EmbeddedResource Include="..\HomeNetworkMonitor.Dashboard\wwwroot\**\*" LogicalName="dash/$([System.String]::Copy('%(RecursiveDir)').Replace('\','/'))%(Filename)%(Extension)" WithCulture="false" />
     <EmbeddedResource Include="wwwroot\favicon.ico" LogicalName="favicon.ico" WithCulture="false" />
     <EmbeddedResource Include="wwwroot\js\**\*.js" LogicalName="site/js/$([System.String]::Copy('%(RecursiveDir)').Replace('\','/'))%(Filename)%(Extension)" WithCulture="false" />
     <EmbeddedResource Include="wwwroot\css\**\*.css" LogicalName="site/css/$([System.String]::Copy('%(RecursiveDir)').Replace('\','/'))%(Filename)%(Extension)" WithCulture="false" />
