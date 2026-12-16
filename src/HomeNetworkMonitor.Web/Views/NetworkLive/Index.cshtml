@@ -91,8 +91,9 @@
     </div>
   </section>
 
-  <!-- the two-column block: the four summary cards as a 2x2 square on the left, the map on the
-       right. On a phone they stack: cards first, map under them. -->
+  <!-- the two-column block: eight cards, two wide and four tall, on the left (the WAN cards, then
+       the KPI cards; Flows is hidden but kept), the map on the right.
+       On a phone they stack: cards first, map under them. -->
   <section class="act-block">
     <section class="wan-strip" id="wan-strip">
       <div class="wan-card" id="wan-total">
@@ -115,6 +116,11 @@
         <div class="wan-vals"><span class="wan-online" id="dev-online">—</span></div>
         <div class="wan-meta" id="dev-online-sub"></div>
       </div>
+      <div class="kpi"><div class="kpi-label">Download</div><div class="kpi-val cyan" id="kpi-down">—</div><div class="kpi-sub" id="kpi-down-sub"></div></div>
+      <div class="kpi"><div class="kpi-label">Upload</div><div class="kpi-val magenta" id="kpi-up">—</div><div class="kpi-sub" id="kpi-up-sub"></div></div>
+      <div class="kpi" hidden><div class="kpi-label">Flows</div><div class="kpi-val" id="kpi-flows">—</div><div class="kpi-sub" id="kpi-flows-sub"></div></div>
+      <div class="kpi"><div class="kpi-label">Devices</div><div class="kpi-val" id="kpi-devices">—</div><div class="kpi-sub" id="kpi-devices-sub"></div></div>
+      <div class="kpi"><div class="kpi-label">Remote hosts</div><div class="kpi-val" id="kpi-remotes">—</div><div class="kpi-sub" id="kpi-remotes-sub"></div></div>
     </section>
 
     <!-- activity map -->
@@ -137,15 +143,6 @@
         <div class="map-tooltip" id="map-tip" hidden></div>
       </div>
     </section>
-  </section>
-
-  <!-- KPI row -->
-  <section class="kpis" id="kpis">
-    <div class="kpi"><div class="kpi-label">Download</div><div class="kpi-val cyan" id="kpi-down">—</div><div class="kpi-sub" id="kpi-down-sub"></div></div>
-    <div class="kpi"><div class="kpi-label">Upload</div><div class="kpi-val magenta" id="kpi-up">—</div><div class="kpi-sub" id="kpi-up-sub"></div></div>
-    <div class="kpi"><div class="kpi-label">Flows</div><div class="kpi-val" id="kpi-flows">—</div><div class="kpi-sub" id="kpi-flows-sub"></div></div>
-    <div class="kpi"><div class="kpi-label">Devices</div><div class="kpi-val" id="kpi-devices">—</div><div class="kpi-sub" id="kpi-devices-sub"></div></div>
-    <div class="kpi"><div class="kpi-label">Remote hosts</div><div class="kpi-val" id="kpi-remotes">—</div><div class="kpi-sub" id="kpi-remotes-sub"></div></div>
   </section>
 
   <!-- timeline chart -->
